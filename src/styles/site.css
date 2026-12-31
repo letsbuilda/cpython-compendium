@@ -475,6 +475,7 @@ input[type="search"] {
 .keyword {
   color: var(--muted);
   font-weight: 400;
+  margin-right: 0.5ch;
 }
 .keyword:empty {
   display: none;
