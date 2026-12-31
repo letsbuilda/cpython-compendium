@@ -1,0 +1,128 @@
+---
+import { count, percent } from "../lib/data";
+import CoverageBar from "./CoverageBar.astro";
+
+export interface Row {
+  label: string;
+  href?: string;
+  code?: boolean;
+  total: number;
+  done: number;
+}
+
+interface Props {
+  done: string;
+  left: string;
+  kinds: Row[];
+  modules: Row[];
+}
+
+const { done, left, kinds, modules } = Astro.props;
+---
+
+<section>
+  <h2>By kind</h2>
+  <table class="numbers">
+    <thead>
+      <tr><th>Kind</th><th>Names</th><th>{done}</th><th>{left}</th><th>Coverage</th></tr>
+    </thead>
+    <tbody>
+      {
+        kinds.map((row) => (
+          <tr>
+            <th scope="row">{row.label}</th>
+            <td>{count(row.total)}</td>
+            <td>{count(row.done)}</td>
+            <td>{count(row.total - row.done)}</td>
+            <td>
+              <CoverageBar done={row.done} total={row.total} />
+            </td>
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</section>
+
+<section>
+  <h2>By module</h2>
+  <input
+    type="search"
+    id="module-filter"
+    class="under-heading"
+    placeholder="Filter modules"
+    aria-label="Filter modules"
+  />
+  <table class="numbers sortable" id="modules">
+    <thead>
+      <tr>
+        <th><button type="button">Module</button></th>
+        <th><button type="button">Names</button></th>
+        <th><button type="button">{done}</button></th>
+        <th><button type="button">{left}</button></th>
+        <th><button type="button">Coverage</button></th>
+      </tr>
+    </thead>
+    <tbody>
+      {
+        modules.map((row) => (
+          <tr data-name={row.label.toLowerCase()}>
+            <th scope="row" data-value={row.label}>
+              <a href={row.href}>
+                <code>{row.label}</code>
+              </a>
+            </th>
+            <td data-value={row.total}>{count(row.total)}</td>
+            <td data-value={row.done}>{count(row.done)}</td>
+            <td data-value={row.total - row.done}>{count(row.total - row.done)}</td>
+            <td data-value={percent(row.done, row.total)}>
+              <CoverageBar done={row.done} total={row.total} />
+            </td>
+          </tr>
+        ))
+      }
+    </tbody>
+  </table>
+</section>
+
+<script>
+  const table = document.getElementById("modules") as HTMLTableElement;
+  const filter = document.getElementById("module-filter") as HTMLInputElement;
+  const body = table.tBodies[0] as HTMLTableSectionElement;
+  const headers = [...(table.tHead?.rows[0]?.cells ?? [])];
+  const value = (row: HTMLTableRowElement, column: number) =>
+    row.cells[column]?.dataset.value ?? "";
+
+  filter.addEventListener("input", () => {
+    const text = filter.value.trim().toLowerCase();
+    for (const row of body.rows) {
+      row.hidden = !(row.dataset.name ?? "").includes(text);
+    }
+  });
+
+  const sortBy = (column: number, descending: boolean) => {
+    const rows = [...body.rows].sort((first, second) => {
+      const order =
+        column === 0
+          ? value(first, column).localeCompare(value(second, column))
+          : Number(value(first, column)) - Number(value(second, column));
+      return descending ? -order : order;
+    });
+    body.append(...rows);
+    headers.forEach((header, index) => {
+      if (index === column) {
+        header.setAttribute("aria-sort", descending ? "descending" : "ascending");
+      } else {
+        header.removeAttribute("aria-sort");
+      }
+    });
+  };
+
+  headers.forEach((header, column) => {
+    header.querySelector("button")?.addEventListener("click", () => {
+      const current = header.getAttribute("aria-sort");
+      sortBy(column, current ? current === "ascending" : column !== 0);
+    });
+  });
+  sortBy(3, true);
+</script>

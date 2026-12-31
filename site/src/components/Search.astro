@@ -1,0 +1,79 @@
+<div class="search">
+  <input
+    type="search"
+    id="search"
+    placeholder="Search every name"
+    aria-label="Search every name"
+    autocomplete="off"
+  />
+  <ol id="results" hidden></ol>
+</div>
+
+<script>
+  type Entry = [name: string, kind: string, page: string];
+
+  const search = document.getElementById("search") as HTMLInputElement;
+  const results = document.getElementById("results") as HTMLOListElement;
+  let names: Promise<Entry[]> | undefined;
+
+  const loadNames = () => {
+    names ??= fetch("/search.json").then((response) => response.json());
+    return names;
+  };
+
+  const rank = (name: string, text: string) => {
+    const lowered = name.toLowerCase();
+    if (lowered === text) return 0;
+    if (lowered.endsWith(`.${text}`)) return 1;
+    if (lowered.startsWith(text)) return 2;
+    return lowered.includes(text) ? 3 : -1;
+  };
+
+  const showResults = async () => {
+    const text = search.value.trim().toLowerCase();
+    if (text.length < 2) {
+      results.hidden = true;
+      return;
+    }
+    const matches = (await loadNames())
+      .map((entry) => ({ score: rank(entry[0], text), entry }))
+      .filter(({ score }) => score >= 0)
+      .sort(
+        (first, second) =>
+          first.score - second.score ||
+          first.entry[0].length - second.entry[0].length,
+      )
+      .slice(0, 40);
+    results.replaceChildren(
+      ...matches.map(({ entry: [name, kind, page] }) => {
+        const item = document.createElement("li");
+        const link = document.createElement("a");
+        link.href = `/modules/${page}/#${encodeURIComponent(name)}`;
+        const label = document.createElement("code");
+        label.textContent = name;
+        const detail = document.createElement("small");
+        detail.textContent = kind;
+        link.append(label, detail);
+        item.append(link);
+        return item;
+      }),
+    );
+    if (matches.length === 0) {
+      const empty = document.createElement("li");
+      empty.className = "empty";
+      empty.textContent = "Nothing by that name";
+      results.append(empty);
+    }
+    results.hidden = false;
+  };
+
+  search.addEventListener("focus", loadNames, { once: true });
+  search.addEventListener("input", showResults);
+  search.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") results.hidden = true;
+    if (event.key === "Enter") results.querySelector("a")?.click();
+  });
+  document.addEventListener("click", (event) => {
+    if (!(event.target as Element).closest(".search")) results.hidden = true;
+  });
+</script>

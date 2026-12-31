@@ -1,0 +1,86 @@
+---
+import CoverageBar from "../../components/CoverageBar.astro";
+import CoverageReport from "../../components/CoverageReport.astro";
+import MetaNav from "../../components/MetaNav.astro";
+import Layout from "../../layouts/Layout.astro";
+import { count, KINDS, manifest, pages, symbols, versions } from "../../lib/data";
+
+const documented = (names: typeof symbols) =>
+  names.filter((symbol) => symbol.documented_as).length;
+const kinds = KINDS.map((kind) => {
+  const ofKind = symbols.filter((symbol) => symbol.kind === kind);
+  return { label: kind, total: ofKind.length, done: documented(ofKind) };
+});
+const modules = [...pages].map(([module, names]) => ({
+  label: module,
+  href: `/modules/${module}/`,
+  total: names.length,
+  done: documented(names),
+}));
+const covered = documented(symbols);
+const compared = Object.keys(versions);
+const docsOnly = versions[manifest.version]?.docs_only ?? 0;
+---
+
+<Layout title="Official docs coverage">
+  <MetaNav />
+  <h1>How much the official docs cover</h1>
+  <p class="lede">
+    Each night every supported Python, on each operating system, is asked what
+    its standard library contains. The answers are merged and checked against
+    the index of docs.python.org.
+  </p>
+  <dl class="tiles">
+    <div><dt>Names found</dt><dd>{count(symbols.length)}</dd></div>
+    <div><dt>Documented</dt><dd>{count(covered)}</dd></div>
+    <div><dt>Missing</dt><dd>{count(symbols.length - covered)}</dd></div>
+    <div>
+      <dt><a href="/meta/docs-only/">Docs only</a></dt>
+      <dd>{count(docsOnly)}</dd>
+    </div>
+  </dl>
+  <p class="downloads">
+    These numbers are for Python {manifest.version}, as seen on {
+      manifest.families.join(", ")
+    }, compared across {compared.at(0)} to {compared.at(-1)}, from
+    {
+      manifest.run_url ? (
+        <a href={manifest.run_url}>this run</a>
+      ) : (
+        "the latest run"
+      )
+    } of the nightly introspection.
+  </p>
+
+  <section>
+    <h2>By version</h2>
+    <table class="numbers">
+      <thead>
+        <tr>
+          <th>Python</th><th>Names</th><th>Documented</th><th>Missing</th>
+          <th>Docs only</th><th>Coverage</th>
+        </tr>
+      </thead>
+      <tbody>
+        {
+          Object.entries(versions).map(([version, entry]) => (
+            <tr class={version === manifest.version ? "target" : undefined}>
+              <th scope="row">
+                <a href={`https://docs.python.org/${version}/`}>{version}</a>
+              </th>
+              <td>{count(entry.surface)}</td>
+              <td>{count(entry.covered)}</td>
+              <td>{count(entry.backlog)}</td>
+              <td>{count(entry.docs_only)}</td>
+              <td>
+                <CoverageBar done={entry.covered} total={entry.surface} />
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </section>
+
+  <CoverageReport done="Documented" left="Missing" kinds={kinds} modules={modules} />
+</Layout>

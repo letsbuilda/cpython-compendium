@@ -1,0 +1,94 @@
+---
+import Tags from "../components/Tags.astro";
+import Layout from "../layouts/Layout.astro";
+import { firstLine, pages, removedModules } from "../lib/data";
+
+const modules = [...pages.keys()].sort().map((name) => ({
+  name,
+  head: pages.get(name)?.find((symbol) => symbol.name === name),
+}));
+---
+
+<Layout>
+  <section class="first">
+    <h1>Modules</h1>
+    <input
+      type="search"
+      id="module-filter"
+      placeholder="Filter modules"
+      aria-label="Filter modules"
+    />
+    <ul class="modules" id="modules">
+      {
+        modules.map(({ name, head }) => (
+          <li data-name={name.toLowerCase()}>
+            <a href={`/modules/${name}/`}>
+              <code>{name}</code>
+            </a>
+            <span class="summary">{head && firstLine(head)}</span>
+            {head && <Tags symbol={head} />}
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+
+  <section id="removed">
+    <h2>No longer in the standard library</h2>
+    <p class="lede">
+      Modules an older Python had. The official docs keep a page for each that
+      says where it went.
+    </p>
+    <table class="plain">
+      <thead>
+        <tr><th>Module</th><th>Removed in</th><th>Why</th></tr>
+      </thead>
+      <tbody>
+        {
+          removedModules.map((entry) => (
+            <tr data-name={entry.name.toLowerCase()}>
+              <th scope="row">
+                <a href={entry.docs_url}>
+                  <code>{entry.name}</code>
+                </a>
+              </th>
+              <td>{entry.removed_in}</td>
+              <td>
+                {entry.peps.map((pep) => (
+                  <a class="pep" href={`https://peps.python.org/pep-${pep}/`}>
+                    PEP {Number(pep)}
+                  </a>
+                ))}
+                {entry.peps.length === 0 && entry.notice && (
+                  <a class="pep" href={entry.notice}>
+                    Removal notice
+                  </a>
+                )}
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </section>
+  <p id="no-match" class="lede" hidden>No module by that name.</p>
+</Layout>
+
+<script>
+  const filter = document.getElementById("module-filter") as HTMLInputElement;
+  const modules = document.getElementById("modules") as HTMLElement;
+  const removed = document.getElementById("removed") as HTMLElement;
+  const noMatch = document.getElementById("no-match") as HTMLElement;
+  const rows = [...document.querySelectorAll<HTMLElement>("[data-name]")];
+
+  filter.addEventListener("input", () => {
+    const text = filter.value.trim().toLowerCase();
+    for (const row of rows) {
+      row.hidden = !(row.dataset.name ?? "").includes(text);
+    }
+    const shown = (within: HTMLElement) =>
+      within.querySelector("[data-name]:not([hidden])") !== null;
+    removed.hidden = !shown(removed);
+    noMatch.hidden = shown(modules) || shown(removed);
+  });
+</script>

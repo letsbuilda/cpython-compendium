@@ -3,8 +3,7 @@ __pycache__/
 *.py[cod]
 
 # Introspection run outputs
-*.json
-*.jsonl
-
-# Built site
-/site/
+/*.json
+/*.jsonl
+/cells/
+/data/

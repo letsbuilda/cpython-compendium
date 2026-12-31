@@ -1,0 +1,52 @@
+---
+import MetaNav from "../../components/MetaNav.astro";
+import Layout from "../../layouts/Layout.astro";
+import { manifest } from "../../lib/data";
+
+const size = (bytes: number) =>
+  bytes >= 1_000_000
+    ? `${(bytes / 1_000_000).toFixed(1)} MB`
+    : `${Math.max(1, Math.round(bytes / 1000))} kB`;
+const FORMATS: Record<string, string> = { json: "JSON", jsonl: "JSON lines" };
+---
+
+<Layout title="Data">
+  <MetaNav />
+  <h1>Data</h1>
+  <p class="lede">
+    Every list this site is built from, as a file. They are rewritten each
+    night for Python {manifest.version}.
+  </p>
+  <section>
+    <table class="plain">
+      <thead><tr><th>File</th><th>Size</th><th>What it holds</th></tr></thead>
+      <tbody>
+        {
+          manifest.files.map((file) => (
+            <tr>
+              <th scope="row">
+                <a href={`/data/${file.name}`}>
+                  <code>{file.name}</code>
+                </a>
+              </th>
+              <td>{size(file.bytes)}</td>
+              <td>
+                {file.description}
+                <span class="count">
+                  {FORMATS[file.name.split(".").at(-1) ?? ""]}
+                </span>
+              </td>
+            </tr>
+          ))
+        }
+        <tr>
+          <th scope="row">
+            <a href="/data/manifest.json"><code>manifest.json</code></a>
+          </th>
+          <td></td>
+          <td>This list. <span class="count">JSON</span></td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+</Layout>

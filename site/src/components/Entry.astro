@@ -1,0 +1,38 @@
+---
+import type { CollectionEntry } from "astro:content";
+import { render } from "astro:content";
+import { type Entity, shortName } from "../lib/data";
+import Docstring from "./Docstring.astro";
+import Tags from "./Tags.astro";
+
+interface Props {
+  symbol: Entity;
+  note: CollectionEntry<"notes"> | undefined;
+}
+
+const { symbol, note } = Astro.props;
+const short = shortName(symbol);
+const depth = Math.min(short.split(".").length - 1, 2);
+const KEYWORDS = ["class", "exception", "module", "property"];
+const Note = note ? (await render(note)).Content : undefined;
+---
+
+<article
+  class={`entry depth-${depth}`}
+  id={symbol.name}
+  data-status={symbol.documented_as ? "documented" : "missing"}
+  data-kind={symbol.kind}
+  data-name={symbol.name.toLowerCase()}
+>
+  <header>
+    <h3>
+      <span class="keyword">{KEYWORDS.includes(symbol.kind) && symbol.kind}</span>
+      <a href={`#${symbol.name}`}><code>{short}</code></a><span class="signature"
+        >{symbol.signature}</span
+      >
+    </h3>
+    <p class="tags"><Tags symbol={symbol} kind docs /></p>
+  </header>
+  <Docstring text={symbol.doc} />
+  {Note && <div class="doc note"><Note /></div>}
+</article>

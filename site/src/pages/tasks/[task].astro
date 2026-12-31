@@ -1,0 +1,24 @@
+---
+import type { CollectionEntry } from "astro:content";
+import { getCollection, render } from "astro:content";
+import Layout from "../../layouts/Layout.astro";
+
+export const getStaticPaths = async () =>
+  (await getCollection("tasks")).map((task) => ({
+    params: { task: task.id },
+    props: { task },
+  }));
+
+interface Props {
+  task: CollectionEntry<"tasks">;
+}
+
+const { task } = Astro.props;
+const { Content } = await render(task);
+---
+
+<Layout title={task.data.title}>
+  <p class="eyebrow"><a href="/tasks/">Tasks</a></p>
+  <h1>{task.data.title}</h1>
+  <div class="doc guide"><Content /></div>
+</Layout>

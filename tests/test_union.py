@@ -3,8 +3,8 @@
 import json
 from pathlib import Path
 
-from cpython_docs_compendium.common import Version
-from cpython_docs_compendium.union import Union, find_cells, version_span
+from compendium.common import Version
+from compendium.union import Union, find_cells, version_span
 
 MATRIX: list[Version] = [(3, 10), (3, 11), (3, 12), (3, 13)]
 
