@@ -6,6 +6,7 @@ import json
 import re
 import shutil
 from collections import defaultdict
+from collections.abc import Iterator
 from dataclasses import asdict, dataclass
 from functools import cached_property
 from pathlib import Path
@@ -15,6 +16,7 @@ from .common import Record, format_version, write_records
 from .common import read_records as read_union
 from .coverage import Coverage, Inventories, VersionCoverage, docs_name
 from .introspect import SKIPPED_MODULES, TEST_PACKAGES, is_dunder, is_private
+from .typeshed import ARCHIVE_NAME, Typeshed, real_defaults
 from .union import find_cells
 
 PEP_LINK = re.compile(r"https://peps\.python\.org/pep-(\d{4})/")
@@ -27,6 +29,7 @@ FILES = {
     "docs-only.json": "Names the official docs list that no interpreter exposed, by reason.",
     "coverage.json": "How much of each version and module the official docs list.",
     "union.jsonl": "Every name any compared version had, with the versions and systems that had it.",
+    "signatures.jsonl": "The typed signatures typeshed gives the site's names, overloads included.",
 }
 
 
@@ -92,6 +95,7 @@ class Data:
     target: VersionCoverage
     cells: Path | None
     run_url: str | None
+    typeshed: Typeshed
 
     @cached_property
     def target_records(self) -> dict[str, Record]:
@@ -182,6 +186,24 @@ class Data:
                 reasons["unknown"].append(name)
         return removed, reasons
 
+    def signatures(self) -> Iterator[Record]:
+        """Yield the typed signatures typeshed has for the site's names.
+
+        A stub's ``...`` default is filled in from what the interpreter reported.
+        """
+        typed = self.typeshed.signatures(self.target.version)
+        for entity in self.entities:
+            record = entity.record
+            names = (entity.name, record["qualname"], *record["aliases"])
+            found = next((typed[name] for name in names if typed.get(name)), None)
+            if found and record["kind"] != "module":
+                defaults = real_defaults(record["signature"])
+                yield {
+                    "name": entity.name,
+                    "signatures": [one.render(defaults) for one in found],
+                    "short": found[0].short(returns=len(found) == 1),
+                }
+
     def write(self, union: Path, directory: Path) -> None:
         """Write every data file, and a manifest that lists them."""
         directory.mkdir(parents=True, exist_ok=True)
@@ -196,11 +218,13 @@ class Data:
         write_json(directory / "docs-only.json", docs_only)
         self.coverage.write_summary(directory / "coverage.json", self.target)
         shutil.copyfile(union, directory / "union.jsonl")
+        write_records(directory / "signatures.jsonl", self.signatures())
         manifest = {
             "version": self.target.version,
             "floor": self.floor,
             "families": self.families,
             "run_url": self.run_url,
+            "typeshed": self.typeshed.commit,
             "files": [
                 {"name": name, "description": description, "bytes": (directory / name).stat().st_size}
                 for name, description in FILES.items()
@@ -226,12 +250,24 @@ def configure(parser: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help="read <version>.inv and docs pages from here instead of fetching them",
     )
+    parser.add_argument(
+        "--typeshed-dir",
+        type=Path,
+        metavar="DIR",
+        help=f"read {ARCHIVE_NAME} from here instead of fetching it",
+    )
     parser.add_argument("--run-url", help="address of the run the data came from")
 
 
 def run(options: argparse.Namespace) -> None:
     """Write the data files."""
     coverage = Coverage(list(read_union(options.union)), Inventories(options.inventory_dir))
-    data = Data(coverage, coverage.target(options.target_version), options.cells, options.run_url)
+    data = Data(
+        coverage,
+        coverage.target(options.target_version),
+        options.cells,
+        options.run_url,
+        Typeshed(options.typeshed_dir),
+    )
     data.write(options.union, options.output)
     print(f"wrote {len(FILES) + 1} files to {options.output}")

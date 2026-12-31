@@ -11,7 +11,7 @@ Every night a GitHub Actions matrix asks each supported Python, on Linux, macOS 
 | Introspect | `python compendium/introspect.py`                          | the running interpreter                                                | `stdlib_api.jsonl`, one record per module, class, function, method and value                 |
 | Union      | `compendium union CELLS_DIR`                               | one dump per OS and version, named `stdlib_api_<os>_py<version>.jsonl` | `stdlib_api_union.jsonl`, one record per name with the cells it was seen in                  |
 | Coverage   | `compendium coverage stdlib_api_union.jsonl`               | the union and each version's `objects.inv`                             | `official_docs_coverage_by_version.json` and `official_docs_gap_<version>.jsonl`             |
-| Data       | `compendium data stdlib_api_union.jsonl --cells CELLS_DIR` | the union, the dumps and each version's `objects.inv`                  | `data/`: the files the site is built from and offers for download, listed in `manifest.json` |
+| Data       | `compendium data stdlib_api_union.jsonl --cells CELLS_DIR` | the union, the dumps, each version's `objects.inv` and typeshed's stubs                  | `data/`: the files the site is built from and offers for download, listed in `manifest.json` |
 
 The introspection step is a single file that uses only the standard library, because it runs on every interpreter in the matrix. The other steps need the Python in `pyproject.toml`.
 
