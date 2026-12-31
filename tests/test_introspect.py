@@ -6,6 +6,7 @@ import subprocess
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import NamedTuple
 
 from compendium import introspect
 from compendium.introspect import Walker, stable_signature
@@ -96,6 +97,23 @@ def test_class_members_follow_the_include_flags() -> None:
     assert {name for name in public.records if name.startswith("home.Example.")} == {"home.Example.method"}
     assert {"home.Example.__init__", "home.Example._helper"} <= set(everything.records)
     assert public.records["home.Example.method"]["kind"] == "method"
+
+
+def test_named_tuple_fields_from_a_private_base_are_recorded() -> None:
+    class _Base(NamedTuple):
+        filename: str
+        lineno: int
+
+    class Frame(_Base):
+        extra = 1
+
+    Frame.__module__ = "home"
+    Frame.__qualname__ = "Frame"
+    walker = Walker()
+    walker.walk_module(module_of("home", Frame=Frame))
+
+    members = {name: record["kind"] for name, record in walker.records.items() if name.startswith("home.Frame.")}
+    assert members == {"home.Frame.extra": "data", "home.Frame.filename": "data", "home.Frame.lineno": "data"}
 
 
 def test_two_runs_write_the_same_bytes(tmp_path: Path) -> None:
