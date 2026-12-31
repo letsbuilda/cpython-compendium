@@ -1,6 +1,7 @@
 """Build the site: a reference to the target version's standard library, module by module."""
 
 import argparse
+import hashlib
 import html
 import json
 import re
@@ -12,6 +13,7 @@ from functools import cached_property
 from importlib import resources
 from pathlib import Path
 from string.templatelib import Template
+from urllib.parse import urljoin
 
 from .common import Record, format_version, write_records
 from .common import read_records as read_union
@@ -21,9 +23,20 @@ from .union import find_cells
 
 REPOSITORY_URL = "https://github.com/letsbuilda/cpython-docs-compendium"
 STATIC_FILES = ("site.css", "site.js")
+# Runs before the page paints, so a chosen theme never flashes the other one.
+THEME_SCRIPT = "document.documentElement.dataset.theme = localStorage.getItem('theme') || 'system'"
+GITHUB_MARK = (
+    "M8 0c4.42 0 8 3.58 8 8a8.013 8.013 0 0 1-5.45 7.59c-.4.08-.55-.17-.55-.38 0-.27.01-1.13.01-2.2 "
+    "0-.75-.25-1.23-.54-1.48 1.78-.2 3.65-.88 3.65-3.95 0-.88-.31-1.59-.82-2.15.08-.2.36-1.02-.08-2.12 "
+    "0 0-.67-.22-2.2.82-.64-.18-1.32-.27-2-.27-.68 0-1.36.09-2 .27-1.53-1.03-2.2-.82-2.2-.82-.44 1.1-.16 "
+    "1.92-.08 2.12-.51.56-.82 1.28-.82 2.15 0 3.06 1.86 3.75 3.64 3.95-.23.2-.44.55-.51 1.07-.46.21-1.61.55"
+    "-2.33-.66-.15-.24-.6-.83-1.23-.82-.67.01-.27.38.01.53.34.19.73.9.82 1.13.16.45.68 1.31 2.69.94 0 .67.01 "
+    "1.3.01 1.49 0 .21-.15.45-.55.38A7.995 7.995 0 0 1 0 8c0-4.42 3.58-8 8-8Z"
+)
 KINDS = ("module", "class", "exception", "function", "method", "property", "descriptor", "data")
 KEYWORDS = {"class": "class", "exception": "exception", "module": "module", "property": "property"}
 PEP_LINK = re.compile(r"https://peps\.python\.org/pep-(\d{4})/")
+NOTICE_LINK = re.compile(r'href="(\.\./whatsnew/[^"]+)"')
 INLINE_CODE = re.compile(r"``(.+?)``")
 
 REASONS = {
@@ -159,6 +172,13 @@ class Removed:
     removed_in: str
     docs_url: str
     peps: list[str]
+    notice: str | None
+
+    def why(self) -> list[Template]:
+        """Return links to the reason: the PEPs, or else the removal notice in What's New."""
+        if self.peps:
+            return [t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in self.peps]
+        return [t'<a class="pep" href="{self.notice}">Removal notice</a>'] if self.notice else []
 
 
 @dataclass
@@ -233,10 +253,13 @@ class Site:
             gone = next((self.departed[ancestor] for ancestor in ancestors if ancestor in self.departed), None)
             if gone:
                 address = self.target.docs_url(name)
-                peps = []
+                peps, notice = [], None
                 if gone["kind"] == "module" and docs_name(gone["qualname"]) == name:
-                    peps = sorted(set(PEP_LINK.findall(self.coverage.inventories.page(address))))
-                removed.append(Removed(name, gone["removed_in"], address, peps))
+                    page = self.coverage.inventories.page(address)
+                    peps = sorted(set(PEP_LINK.findall(page)))
+                    if found := NOTICE_LINK.search(page):
+                        notice = urljoin(address, html.unescape(found[1]))
+                removed.append(Removed(name, gone["removed_in"], address, peps, notice))
             elif parts[0] in SKIPPED_MODULES | TEST_PACKAGES:
                 reasons["skipped"].append(name)
             elif is_dunder(parts[-1]):
@@ -249,10 +272,16 @@ class Site:
                 reasons["unknown"].append(name)
         return removed, reasons
 
+    @cached_property
+    def static_version(self) -> str:
+        """Return a short hash of the static files, so a browser never keeps a stale stylesheet."""
+        digest = hashlib.sha256()
+        for name in STATIC_FILES:
+            digest.update((resources.files(__package__) / name).read_bytes())
+        return digest.hexdigest()[:10]
+
     def page(self, title: str, root: str, body: Template) -> str:
         """Wrap a page body in the shared layout."""
-        versions = list(self.coverage.versions)
-        source = t'<a href="{self.run_url}">this run</a>' if self.run_url else "the latest run"
         return render(
             t"""<!doctype html>
 <html lang="en">
@@ -260,7 +289,8 @@ class Site:
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{title}</title>
-<link rel="stylesheet" href="{root}site.css">
+<script>{Markup(THEME_SCRIPT)}</script>
+<link rel="stylesheet" href="{root}site.css?v={self.static_version}">
 </head>
 <body data-root="{root}">
 <header class="masthead">
@@ -272,17 +302,20 @@ class Site:
 <nav>
 <a href="{root}index.html">Modules</a>
 <a href="{root}meta/index.html">Meta</a>
-<a href="{REPOSITORY_URL}">Source</a>
+<a class="source" href="{REPOSITORY_URL}">
+<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path fill="currentColor" d="{GITHUB_MARK}"/></svg>
+Source</a>
+<select id="theme" aria-label="Theme">
+<option value="system">System theme</option>
+<option value="light">Light</option>
+<option value="dark">Dark</option>
+</select>
 </nav>
 </header>
 <main>
 {body}
 </main>
-<footer>
-Python {self.target.version}, as seen on {", ".join(self.families)}. Versions compared: {versions[0]} to {versions[-1]}.
-Built from {source} of the nightly introspection.
-</footer>
-<script src="{root}site.js" defer></script>
+<script src="{root}site.js?v={self.static_version}" defer></script>
 </body>
 </html>
 """,
@@ -290,7 +323,6 @@ Built from {source} of the nightly introspection.
 
     def index(self) -> str:
         """Return the home page: every module, and the ones that have left."""
-        undocumented = len(self.target.missing)
         cards = []
         for module, entities in self.pages.items():
             head = next((entity for entity in entities if entity.name == module), entities[0])
@@ -303,24 +335,14 @@ Built from {source} of the nightly introspection.
         removed_modules = [
             t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
 <td>{entry.removed_in}</td>
-<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
+<td>{entry.why()}</td></tr>
 """
             for entry in self.docs_only[0]
             if "." not in entry.name and self.departed[entry.name]["kind"] == "module"
         ]
-        body = t"""<section class="hero">
-<p class="eyebrow">Python {self.target.version}</p>
-<h1>The standard library, all of it</h1>
-<p class="lede">A reference to every public module, class and function that ships with Python, read from the
-interpreters themselves each night. It includes the {undocumented:,} names the official documentation leaves out,
-and links to docs.python.org for the ones it covers.</p>
-</section>
-
-<section>
-<div class="heading-row">
-<h2>Modules</h2>
+        body = t"""<section class="first">
+<h1>Modules</h1>
 <input type="search" id="module-filter" placeholder="Filter modules" aria-label="Filter modules">
-</div>
 <ul class="modules" id="modules">
 {cards}</ul>
 </section>
@@ -422,8 +444,10 @@ and links to docs.python.org for the ones it covers.</p>
 </tr>
 """,
             )
+        versions = list(self.coverage.versions)
+        source = t'<a href="{self.run_url}">this run</a>' if self.run_url else "the latest run"
         body = t"""<section class="hero">
-<p class="eyebrow">Meta / Python {target.version}</p>
+<p class="eyebrow">Meta</p>
 <h1>How much the official docs cover</h1>
 <p class="lede">Each night every supported Python, on each operating system, is asked what its standard library
 contains. The answers are merged and checked against the index of docs.python.org.</p>
@@ -434,7 +458,9 @@ contains. The answers are merged and checked against the index of docs.python.or
 <div><dt><a href="docs-only.html">Docs only</a></dt><dd>{len(target.docs_only):,}</dd></div>
 </dl>
 <p class="downloads">Data: <a href="missing.jsonl">every missing name</a> (JSON lines) and
-<a href="coverage.json">the counts per version and module</a> (JSON).</p>
+<a href="coverage.json">the counts per version and module</a> (JSON).
+These numbers are for Python {target.version}, as seen on {", ".join(self.families)}, compared across
+{versions[0]} to {versions[-1]}, from {source} of the nightly introspection.</p>
 </section>
 
 <section>
@@ -481,7 +507,7 @@ contains. The answers are merged and checked against the index of docs.python.or
         removed_rows = [
             t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
 <td>{entry.removed_in}</td>
-<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
+<td>{entry.why()}</td></tr>
 """
             for entry in removed
         ]
@@ -497,7 +523,7 @@ contains. The answers are merged and checked against the index of docs.python.or
             for reason in REASONS
             if reasons[reason]
         ]
-        body = t"""<p class="eyebrow"><a href="index.html">Meta</a> / Python {self.target.version}</p>
+        body = t"""<p class="eyebrow"><a href="index.html">Meta</a></p>
 <h1>In the docs only</h1>
 <p class="lede"><strong>{len(self.target.docs_only):,}</strong> names are in the docs.python.org index and not in
 the reference here. Each is listed under the reason.</p>
@@ -547,7 +573,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help="read <version>.inv and docs pages from here instead of fetching them",
     )
-    parser.add_argument("--run-url", help="address of the run the data came from, linked in the footer")
+    parser.add_argument("--run-url", help="address of the run the data came from, linked on the Meta page")
 
 
 def run(options: argparse.Namespace) -> None:

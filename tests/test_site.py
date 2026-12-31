@@ -86,3 +86,9 @@ def test_site_is_a_reference_with_removed_names_set_apart(tmp_path: Path) -> Non
     assert docs_only.index("Attributes of a value") < docs_only.index("os.environ.copy")
     assert ["os.fork", "function", "os"] in json.loads((built / "search.json").read_text())
     assert json.loads((built / "meta" / "missing.jsonl").read_text().splitlines()[0])["qualname"] == "json.<odd>"
+
+
+def test_a_removal_without_a_pep_links_its_notice() -> None:
+    notice = "https://docs.python.org/3.15/whatsnew/3.12.html#whatsnew312-removed-imp"
+    assert notice in site.render(site.Removed("imp", "3.12", "", [], notice).why())
+    assert "PEP 632" in site.render(site.Removed("distutils", "3.12", "", ["0632"], notice).why())
