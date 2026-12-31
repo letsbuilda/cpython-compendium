@@ -1,5 +1,8 @@
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { getCollection } from "astro:content";
+import coverageFile from "../../data/coverage.json";
+import docsOnlyFile from "../../data/docs-only.json";
+import manifestFile from "../../data/manifest.json";
+import removedFile from "../../data/removed.json";
 
 export interface Entity {
   name: string;
@@ -50,20 +53,13 @@ export interface DocsOnlyName {
   docs_url: string;
 }
 
-const read = (name: string) => readFileSync(join("data", name), "utf8");
-
-export const manifest: Manifest = JSON.parse(read("manifest.json"));
-export const removed: Removed[] = JSON.parse(read("removed.json"));
-export const docsOnly: Record<string, DocsOnlyName[]> = JSON.parse(
-  read("docs-only.json"),
-);
-export const versions: Record<string, VersionSummary> = JSON.parse(
-  read("coverage.json"),
-).versions;
-export const symbols: Entity[] = read("symbols.jsonl")
-  .split("\n")
-  .filter(Boolean)
-  .map((line) => JSON.parse(line));
+export const manifest: Manifest = manifestFile;
+export const removed: Removed[] = removedFile;
+export const docsOnly: Record<string, DocsOnlyName[]> = docsOnlyFile;
+export const versions: Record<string, VersionSummary> = coverageFile.versions;
+export const symbols = (await getCollection("symbols"))
+  .map((entry) => entry.data as Entity & { order: number })
+  .sort((first, second) => first.order - second.order);
 
 export const pages = Map.groupBy(symbols, (symbol) => symbol.page);
 export const removedModules = removed.filter(

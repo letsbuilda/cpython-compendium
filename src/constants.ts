@@ -1,11 +1,3 @@
-import { execSync } from "node:child_process";
-
 export const REPO_URL = "https://github.com/letsbuilda/cpython-compendium";
 
-export const GIT_COMMIT_HASH = (() => {
-  try {
-    return execSync("git rev-parse HEAD", { encoding: "utf-8" }).trim();
-  } catch {
-    return "unknown";
-  }
-})();
+export const GIT_COMMIT_HASH: string = import.meta.env.GIT_COMMIT_HASH;

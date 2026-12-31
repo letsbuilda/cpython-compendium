@@ -38,12 +38,6 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Lint
-        run: npm run lint
-
-      - name: Type check
-        run: npm run typecheck
-
       # A small real data set: this interpreter's own standard library.
       - name: Write data files to build from
         run: |
@@ -52,6 +46,12 @@ jobs:
           uv run --no-sync compendium introspect -o "cells/stdlib_api_linux_py$version.jsonl"
           uv run --no-sync compendium union cells
           uv run --no-sync compendium data stdlib_api_union.jsonl --cells cells --target-version "$version"
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
 
       - name: Build
         run: npm run build

@@ -1,6 +1,6 @@
 // Fetches the data files the build reads from the R2 bucket into data/.
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 const BUCKET = "cpython-compendium";
@@ -15,20 +15,12 @@ const FILES = [
 const started = performance.now();
 mkdirSync("data", { recursive: true });
 for (const name of FILES) {
-  execFileSync(
+  const body = execFileSync(
     "npx",
-    [
-      "wrangler",
-      "r2",
-      "object",
-      "get",
-      `${BUCKET}/${name}`,
-      "--remote",
-      "--file",
-      join("data", name),
-    ],
-    { stdio: "inherit" },
+    ["cf", "r2", "objects", "get", name, "--bucket-name", BUCKET, "--text"],
+    { maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
   );
+  writeFileSync(join("data", name), body);
 }
 const seconds = ((performance.now() - started) / 1000).toFixed(1);
 console.log(

@@ -1,4 +1,5 @@
 import { defineCollection } from "astro:content";
+import { readFileSync } from "node:fs";
 import { glob } from "astro/loaders";
 import { z } from "astro/zod";
 
@@ -32,4 +33,19 @@ const tasks = defineCollection({
   }),
 });
 
-export const collections = { notes, guides, tasks };
+// Every name of the standard library, from the nightly run's symbols.jsonl.
+const symbols = defineCollection({
+  loader: {
+    name: "symbols",
+    load: async ({ store }) => {
+      store.clear();
+      const lines = readFileSync("data/symbols.jsonl", "utf8").split("\n");
+      lines.filter(Boolean).forEach((line, order) => {
+        const data = JSON.parse(line);
+        store.set({ id: data.name, data: { ...data, order } });
+      });
+    },
+  },
+});
+
+export const collections = { notes, guides, tasks, symbols };

@@ -35,7 +35,7 @@ To cover more than one version, run the first command under each interpreter, fo
 
 ## Site
 
-The site is a static [Astro](https://docs.astro.build) build served by a Cloudflare Worker (`wrangler.jsonc`). Cloudflare Workers Builds deploys `main`. The Worker (`worker/index.ts`) serves the build as files and answers `/data/<name>` from the R2 bucket `cpython-compendium`.
+The site is a static [Astro](https://docs.astro.build) build on a Cloudflare Worker, built and deployed with Cloudflare's `cf` CLI from `cloudflare.config.ts`. Cloudflare Workers Builds deploys `main`. Every page is built ahead of time; the one live route, `src/pages/data/[...key].ts`, answers `/data/<name>` from the R2 bucket `cpython-compendium`.
 
 The build reads the data files from `data/`. Write them with `compendium data` as above, or fetch the published ones from the bucket with `npm run data`. Use the Node version in `.nvmrc`, then:
 
@@ -43,7 +43,7 @@ The build reads the data files from `data/`. Write them with `compendium data` a
 npm ci
 npm run build    # build from data/
 npm run check    # lint, type check, build: what CI runs
-npm run dev      # http://localhost:4321
+npm run dev      # local server, with a local copy of the bucket
 ```
 
 The reusable parts are components in `src/components`. The prose is in content collections under `src/content`:
@@ -59,7 +59,7 @@ A name with a note counts as written up on the site's own coverage page, `/meta/
 ### Cloudflare and GitHub settings
 
 - An R2 bucket named `cpython-compendium`.
-- The Worker `cpython-compendium`, connected to this repository in Workers Builds with build command `npm run data && npm run build` and deploy command `npx wrangler deploy`.
+- The Worker `cpython-compendium`, connected to this repository in Workers Builds with build command `npm run data`, deploy command `npm run deploy` and, for other branches, `npm run deploy:preview`. Both deploy commands build first. Previews read the same bucket.
 - Repository secrets `R2_ACCESS_KEY_ID` and `R2_SECRET_ACCESS_KEY`, an R2 API token with write access to the bucket, and repository variable `CLOUDFLARE_ACCOUNT_ID`. The nightly run uses them to sync the data files to the bucket.
 - Repository secret `CLOUDFLARE_DEPLOY_HOOK_URL`, a Workers Builds deploy hook for `main`, which the nightly run calls so the site picks up the new files.
 

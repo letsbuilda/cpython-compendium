@@ -8,23 +8,25 @@
   },
   "scripts": {
     "data": "node scripts/fetch-data.mjs",
-    "dev": "astro dev",
-    "build": "astro build",
-    "preview": "astro build && wrangler dev",
+    "dev": "cf dev",
+    "build": "cf build",
+    "deploy": "cf deploy",
+    "deploy:preview": "cf previews deploy",
     "lint": "biome check .",
-    "typecheck": "astro check && tsc --project worker",
+    "typecheck": "astro check",
     "check": "npm run lint && npm run typecheck && npm run build"
   },
   "dependencies": {
-    "astro": "7.4.13"
+    "@astrojs/cloudflare": "15.0.1",
+    "astro": "7.5.1"
   },
   "devDependencies": {
     "@astrojs/check": "0.9.12",
     "@biomejs/biome": "2.6.9",
-    "@cloudflare/workers-types": "5.20261229.1",
+    "@cloudflare/vite-plugin": "2.2.3",
     "@types/node": "24.19.4",
-    "typescript": "6.0.3",
-    "wrangler": "4.168.0"
+    "cf": "1.4.0",
+    "typescript": "6.0.3"
   },
   "overrides": {
     "sharp": "0.35.5"
