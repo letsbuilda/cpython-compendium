@@ -13,6 +13,7 @@ from functools import cached_property
 from importlib import resources
 from pathlib import Path
 from string.templatelib import Template
+from urllib.parse import urljoin
 
 from .common import Record, format_version, write_records
 from .common import read_records as read_union
@@ -35,6 +36,7 @@ GITHUB_MARK = (
 KINDS = ("module", "class", "exception", "function", "method", "property", "descriptor", "data")
 KEYWORDS = {"class": "class", "exception": "exception", "module": "module", "property": "property"}
 PEP_LINK = re.compile(r"https://peps\.python\.org/pep-(\d{4})/")
+NOTICE_LINK = re.compile(r'href="(\.\./whatsnew/[^"]+)"')
 INLINE_CODE = re.compile(r"``(.+?)``")
 
 REASONS = {
@@ -170,6 +172,13 @@ class Removed:
     removed_in: str
     docs_url: str
     peps: list[str]
+    notice: str | None
+
+    def why(self) -> list[Template]:
+        """Return links to the reason: the PEPs, or else the removal notice in What's New."""
+        if self.peps:
+            return [t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in self.peps]
+        return [t'<a class="pep" href="{self.notice}">Removal notice</a>'] if self.notice else []
 
 
 @dataclass
@@ -244,10 +253,13 @@ class Site:
             gone = next((self.departed[ancestor] for ancestor in ancestors if ancestor in self.departed), None)
             if gone:
                 address = self.target.docs_url(name)
-                peps = []
+                peps, notice = [], None
                 if gone["kind"] == "module" and docs_name(gone["qualname"]) == name:
-                    peps = sorted(set(PEP_LINK.findall(self.coverage.inventories.page(address))))
-                removed.append(Removed(name, gone["removed_in"], address, peps))
+                    page = self.coverage.inventories.page(address)
+                    peps = sorted(set(PEP_LINK.findall(page)))
+                    if found := NOTICE_LINK.search(page):
+                        notice = urljoin(address, html.unescape(found[1]))
+                removed.append(Removed(name, gone["removed_in"], address, peps, notice))
             elif parts[0] in SKIPPED_MODULES | TEST_PACKAGES:
                 reasons["skipped"].append(name)
             elif is_dunder(parts[-1]):
@@ -270,8 +282,6 @@ class Site:
 
     def page(self, title: str, root: str, body: Template) -> str:
         """Wrap a page body in the shared layout."""
-        versions = list(self.coverage.versions)
-        source = t'<a href="{self.run_url}">this run</a>' if self.run_url else "the latest run"
         return render(
             t"""<!doctype html>
 <html lang="en">
@@ -305,10 +315,6 @@ Source</a>
 <main>
 {body}
 </main>
-<footer>
-Python {self.target.version}, as seen on {", ".join(self.families)}. Versions compared: {versions[0]} to {versions[-1]}.
-Built from {source} of the nightly introspection.
-</footer>
 <script src="{root}site.js?v={self.static_version}" defer></script>
 </body>
 </html>
@@ -329,7 +335,7 @@ Built from {source} of the nightly introspection.
         removed_modules = [
             t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
 <td>{entry.removed_in}</td>
-<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
+<td>{entry.why()}</td></tr>
 """
             for entry in self.docs_only[0]
             if "." not in entry.name and self.departed[entry.name]["kind"] == "module"
@@ -438,6 +444,8 @@ Built from {source} of the nightly introspection.
 </tr>
 """,
             )
+        versions = list(self.coverage.versions)
+        source = t'<a href="{self.run_url}">this run</a>' if self.run_url else "the latest run"
         body = t"""<section class="hero">
 <p class="eyebrow">Meta</p>
 <h1>How much the official docs cover</h1>
@@ -450,7 +458,9 @@ contains. The answers are merged and checked against the index of docs.python.or
 <div><dt><a href="docs-only.html">Docs only</a></dt><dd>{len(target.docs_only):,}</dd></div>
 </dl>
 <p class="downloads">Data: <a href="missing.jsonl">every missing name</a> (JSON lines) and
-<a href="coverage.json">the counts per version and module</a> (JSON).</p>
+<a href="coverage.json">the counts per version and module</a> (JSON).
+These numbers are for Python {target.version}, as seen on {", ".join(self.families)}, compared across
+{versions[0]} to {versions[-1]}, from {source} of the nightly introspection.</p>
 </section>
 
 <section>
@@ -497,7 +507,7 @@ contains. The answers are merged and checked against the index of docs.python.or
         removed_rows = [
             t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
 <td>{entry.removed_in}</td>
-<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
+<td>{entry.why()}</td></tr>
 """
             for entry in removed
         ]
@@ -563,7 +573,7 @@ def configure(parser: argparse.ArgumentParser) -> None:
         metavar="DIR",
         help="read <version>.inv and docs pages from here instead of fetching them",
     )
-    parser.add_argument("--run-url", help="address of the run the data came from, linked in the footer")
+    parser.add_argument("--run-url", help="address of the run the data came from, linked on the Meta page")
 
 
 def run(options: argparse.Namespace) -> None:
