@@ -1,6 +1,5 @@
 export type Block =
-  | { code: true; text: string }
-  | { code: false; html: string };
+  { code: true; text: string } | { code: false; html: string };
 
 const escapeHtml = (text: string) =>
   text.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");

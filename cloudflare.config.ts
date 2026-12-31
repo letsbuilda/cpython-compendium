@@ -7,6 +7,9 @@ export default defineConfig({
     previewUrls: true,
     assets: {
       notFoundHandling: "404-page",
+      // Without this a browser opening a data file gets the 404 page: the files
+      // layer answers page navigations before the Worker sees them.
+      runWorkerFirst: ["/data/*"],
     },
     domains: ["cpython-compendium.letsbuilda.dev"],
     env: {
