@@ -11,12 +11,12 @@ const { symbol, kind = false, docs = false } = Astro.props;
 ---
 
 {kind && <span class="tag kind">{symbol.kind}</span>}
-{symbol.added_in && <span class="tag">new in {symbol.added_in}</span>}
-{symbol.only && <span class="tag">{symbol.only.join(", ")} only</span>}
+{symbol.added_in && <span class="tag version">new in {symbol.added_in}</span>}
+{symbol.only && <span class="tag system">{symbol.only.join(", ")} only</span>}
 {
   docs &&
     (symbol.docs_url ? (
-      <a class="tag" href={symbol.docs_url}>
+      <a class="tag documented" href={symbol.docs_url}>
         official docs
       </a>
     ) : (

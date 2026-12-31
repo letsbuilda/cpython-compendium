@@ -2,13 +2,24 @@
   color-scheme: light dark;
   --page: light-dark(#fbfaf7, #14161a);
   --surface: light-dark(#ffffff, #1b1e24);
-  --ink: light-dark(#1c1f24, #e8e6e1);
-  --muted: light-dark(#666b75, #9a9fa8);
-  --rule: light-dark(#e4e1d8, #2c3038);
-  --accent: light-dark(#2f6690, #7fb6dc);
-  --documented: light-dark(#2d7a4f, #6cc490);
-  --missing: light-dark(#b25e09, #f0a85a);
-  --missing-wash: light-dark(#fdf1e0, #33271a);
+  --ink: light-dark(#111418, #f3f1ec);
+  /* Labels only: table headings and section eyebrows. Reading text is ink. */
+  --muted: light-dark(#4a505a, #b7bcc5);
+  --rule: light-dark(#d6d2c6, #3a3f49);
+  /* One meaning per colour, everywhere: blue goes somewhere, green is in the official
+     docs, orange is missing from them, purple is a version, teal is a system, red is
+     removed, pink is a Python keyword. */
+  --accent: light-dark(#1259a8, #8cc4f2);
+  --documented: light-dark(#1b6e3f, #74d19a);
+  --documented-wash: light-dark(#e3f4ea, #17301f);
+  --missing: light-dark(#a04f00, #f5ad5e);
+  --missing-wash: light-dark(#fdeeda, #38290f);
+  --version: light-dark(#6a35b8, #c8adf7);
+  --version-wash: light-dark(#f0e8fb, #2a2140);
+  --system: light-dark(#0b6b6b, #63d3cf);
+  --system-wash: light-dark(#def3f2, #12302f);
+  --removed: light-dark(#b0241c, #ff938a);
+  --keyword: light-dark(#a01f78, #f494d6);
   --track: light-dark(#ece9e0, #2a2e36);
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, "SF Mono", "Cascadia Code", Menlo, Consolas, monospace;
@@ -123,10 +134,10 @@ main {
 }
 #results .empty {
   padding: 0.35rem 0.6rem;
-  color: var(--muted);
+  color: var(--ink);
 }
 .masthead nav a {
-  color: var(--muted);
+  color: var(--accent);
   text-decoration: none;
 }
 .masthead nav a:hover {
@@ -176,7 +187,7 @@ h2 {
 .lede {
   max-width: 62ch;
   margin: 1.1rem 0 0;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 1.05rem;
 }
 .lede strong {
@@ -197,11 +208,11 @@ h2 {
 }
 .downloads {
   margin: 1rem 0 0;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.9rem;
 }
 .tiles dt {
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.85rem;
 }
 .tiles dd {
@@ -382,7 +393,7 @@ input[type="search"] {
 }
 .modules .summary {
   display: block;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.88rem;
 }
 
@@ -420,10 +431,10 @@ input[type="search"] {
   display: flex;
   gap: 0.45rem;
   align-items: baseline;
-  color: var(--muted);
+  color: var(--ink);
 }
 .controls output {
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.82rem;
   font-variant-numeric: tabular-nums;
 }
@@ -437,7 +448,7 @@ input[type="search"] {
   overflow-wrap: anywhere;
 }
 .contents a {
-  color: var(--muted);
+  color: var(--accent);
   text-decoration: none;
 }
 .contents a:hover {
@@ -473,7 +484,7 @@ input[type="search"] {
   font-size: 1em;
 }
 .keyword {
-  color: var(--muted);
+  color: var(--keyword);
   font-weight: 400;
   margin-right: 0.5ch;
 }
@@ -481,7 +492,7 @@ input[type="search"] {
   display: none;
 }
 .signature {
-  color: var(--muted);
+  color: var(--ink);
   font-weight: 400;
 }
 .tags {
@@ -492,23 +503,41 @@ input[type="search"] {
 }
 .tag {
   padding: 0.05rem 0.5rem;
-  border: 1px solid var(--rule);
+  border: 1px solid var(--muted);
   border-radius: 99px;
-  color: var(--muted);
+  color: var(--ink);
   font-size: 0.76rem;
+  font-weight: 600;
   white-space: nowrap;
 }
-a.tag {
-  color: var(--accent);
+.tag.version,
+.tag.system,
+.tag.documented,
+.tag.undocumented {
+  border-color: transparent;
+}
+.tag.version {
+  background: var(--version-wash);
+  color: var(--version);
+}
+.tag.system {
+  background: var(--system-wash);
+  color: var(--system);
+}
+.tag.documented {
+  background: var(--documented-wash);
+  color: var(--documented);
   text-decoration: none;
 }
-a.tag::after {
+.tag.documented::after {
   content: " ↗";
 }
 .tag.undocumented {
   background: var(--missing-wash);
-  border-color: transparent;
   color: var(--missing);
+}
+td.removed {
+  color: var(--removed);
   font-weight: 600;
 }
 .doc {
@@ -596,7 +625,7 @@ a.tag::after {
   margin: 0;
 }
 .subnav a {
-  color: var(--muted);
+  color: var(--accent);
   text-decoration: none;
 }
 .subnav a:hover,

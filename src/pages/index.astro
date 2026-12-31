@@ -52,7 +52,7 @@ const modules = [...pages.keys()].sort().map((name) => ({
                   <code>{entry.name}</code>
                 </a>
               </th>
-              <td>{entry.removed_in}</td>
+              <td class="removed">{entry.removed_in}</td>
               <td>
                 {entry.peps.map((pep) => (
                   <a class="pep" href={`https://peps.python.org/pep-${pep}/`}>
