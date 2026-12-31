@@ -177,3 +177,29 @@ jobs:
           archive: false
           retention-days: 30
           if-no-files-found: warn
+
+      - name: Build the site
+        env:
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: uv run --no-sync compendium site stdlib_api_union.jsonl --target-version "$TARGET_VERSION" --run-url "$RUN_URL"
+
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: site
+
+  publish-site:
+    name: publish site
+    needs: [official-docs-coverage]
+    # Only main publishes; a manual run from another branch still builds the site artifact.
+    if: ${{ !cancelled() && needs.official-docs-coverage.result == 'success' && github.ref == 'refs/heads/main' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
