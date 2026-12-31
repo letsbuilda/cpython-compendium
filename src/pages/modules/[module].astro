@@ -4,7 +4,14 @@ import Docstring from "../../components/Docstring.astro";
 import Entry from "../../components/Entry.astro";
 import Tags from "../../components/Tags.astro";
 import Layout from "../../layouts/Layout.astro";
-import { type Entity, KINDS, pages } from "../../lib/data";
+import {
+  arrange,
+  type Entity,
+  firstLine,
+  KINDS,
+  pages,
+  shortName,
+} from "../../lib/data";
 
 export const getStaticPaths = () =>
   [...pages].map(([module, symbols]) => ({
@@ -22,7 +29,7 @@ const sections = [...Map.groupBy(symbols, (symbol) => symbol.module)].map(
   ([submodule, members]) => ({
     submodule,
     head: members.find((member) => member.name === submodule),
-    members: members.filter((member) => member.name !== submodule),
+    ...arrange(members.filter((member) => member.name !== submodule)),
   }),
 );
 const kinds = KINDS.filter((kind) =>
@@ -72,7 +79,26 @@ const Guide = guide ? (await render(guide)).Content : undefined;
       <h1><code>{module}</code></h1>
       {Guide && <div class="doc guide"><Guide /></div>}
       {
-        sections.map(({ submodule, head, members }) => (
+        sections.length > 1 && (
+          <table class="index">
+            <caption>Submodules</caption>
+            <tbody>
+              {sections.map(({ submodule, head }) => (
+                <tr>
+                  <th scope="row">
+                    <a href={`#${submodule}`}>
+                      <code>{submodule}</code>
+                    </a>
+                  </th>
+                  <td>{head && firstLine(head)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )
+      }
+      {
+        sections.map(({ submodule, head, index, ordered }) => (
           <section
             class="submodule"
             id={submodule}
@@ -91,7 +117,29 @@ const Guide = guide ? (await render(guide)).Content : undefined;
                 <Docstring text={head.doc} />
               </>
             )}
-            {members.map((member) => (
+            {index.map(({ title, members }) => (
+              <table class="index">
+                <caption>{title}</caption>
+                <tbody>
+                  {members.map((member) => (
+                    <tr
+                      data-status={member.documented_as ? "documented" : "missing"}
+                      data-kind={member.kind}
+                      data-name={member.name.toLowerCase()}
+                    >
+                      <th scope="row">
+                        <a href={`#${member.name}`}>
+                          <code>{shortName(member)}</code>
+                        </a>
+                        <span class="signature">{member.signature}</span>
+                      </th>
+                      <td>{firstLine(member)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ))}
+            {ordered.map((member) => (
               <Entry symbol={member} note={notes.get(member.name)} />
             ))}
           </section>
@@ -116,13 +164,18 @@ const Guide = guide ? (await render(guide)).Content : undefined;
     let visible = 0;
     for (const section of sections) {
       let visibleHere = 0;
+      const matches = (item: HTMLElement) =>
+        (!status.checked || item.dataset.status === "missing") &&
+        (!kind.value || item.dataset.kind === kind.value) &&
+        (!wanted || (item.dataset.name ?? "").includes(wanted));
       for (const entry of section.querySelectorAll<HTMLElement>(".entry")) {
-        const matches =
-          (!status.checked || entry.dataset.status === "missing") &&
-          (!kind.value || entry.dataset.kind === kind.value) &&
-          (!wanted || (entry.dataset.name ?? "").includes(wanted));
-        entry.hidden = !matches;
-        if (matches) visibleHere += 1;
+        entry.hidden = !matches(entry);
+        if (!entry.hidden) visibleHere += 1;
+      }
+      for (const table of section.querySelectorAll<HTMLElement>(".index")) {
+        const rows = [...table.querySelectorAll<HTMLElement>("tbody tr")];
+        for (const row of rows) row.hidden = !matches(row);
+        table.hidden = rows.every((row) => row.hidden);
       }
       const sectionMatches =
         !filtering ||
