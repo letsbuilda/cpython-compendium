@@ -1,0 +1,14 @@
+<select id="theme" aria-label="Theme">
+  <option value="system">System theme</option>
+  <option value="light">Light</option>
+  <option value="dark">Dark</option>
+</select>
+
+<script>
+  const theme = document.getElementById("theme") as HTMLSelectElement;
+  theme.value = document.documentElement.dataset.theme ?? "system";
+  theme.addEventListener("change", () => {
+    document.documentElement.dataset.theme = theme.value;
+    localStorage.setItem("theme", theme.value);
+  });
+</script>

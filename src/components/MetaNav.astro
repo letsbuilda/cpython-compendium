@@ -1,0 +1,20 @@
+---
+const PAGES = [
+  ["/meta/", "Official docs"],
+  ["/meta/compendium/", "This site"],
+  ["/meta/docs-only/", "Docs only"],
+  ["/meta/data/", "Data"],
+] as const;
+const here = Astro.url.pathname;
+---
+
+<nav class="subnav" aria-label="Meta">
+  <span class="eyebrow">Meta</span>
+  {
+    PAGES.map(([href, label]) => (
+      <a href={href} aria-current={here === href ? "page" : undefined}>
+        {label}
+      </a>
+    ))
+  }
+</nav>

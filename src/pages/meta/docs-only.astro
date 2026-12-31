@@ -1,0 +1,97 @@
+---
+import MetaNav from "../../components/MetaNav.astro";
+import Layout from "../../layouts/Layout.astro";
+import { count, docsOnly, manifest, removed, versions } from "../../lib/data";
+
+const REASONS: Record<string, [title: string, lede: string]> = {
+  special: [
+    "Special methods",
+    "Methods such as __eq__ that the docs describe once, on object. The reference leaves dunder methods out.",
+  ],
+  private: [
+    "Private names",
+    "Names that start with an underscore, which the reference leaves out.",
+  ],
+  skipped: [
+    "Not scanned",
+    "Packages the nightly run does not import, such as the test suite.",
+  ],
+  attribute: [
+    "Attributes of a value",
+    "Members of something that only exists at run time, such as a field of sys.flags or an instance attribute.",
+  ],
+  unknown: [
+    "Not found",
+    "Names no interpreter exposed, for a reason this site cannot tell.",
+  ],
+};
+const total = versions[manifest.version]?.docs_only ?? 0;
+---
+
+<Layout title="In the docs only">
+  <MetaNav />
+  <h1>In the docs only</h1>
+  <p class="lede">
+    <strong>{count(total)}</strong> names are in the docs.python.org index and
+    not in the reference here. Each is listed under the reason.
+  </p>
+
+  <section class="submodule">
+    <h2>Removed <span class="count">{count(removed.length)}</span></h2>
+    <p class="lede">
+      Names an older Python had. The docs keep them to say where they went.
+    </p>
+    <table class="plain">
+      <thead><tr><th>Name</th><th>Removed in</th><th>Why</th></tr></thead>
+      <tbody>
+        {
+          removed.map((entry) => (
+            <tr>
+              <th scope="row">
+                <a href={entry.docs_url}>
+                  <code>{entry.name}</code>
+                </a>
+              </th>
+              <td>{entry.removed_in}</td>
+              <td>
+                {entry.peps.map((pep) => (
+                  <a class="pep" href={`https://peps.python.org/pep-${pep}/`}>
+                    PEP {Number(pep)}
+                  </a>
+                ))}
+                {entry.peps.length === 0 && entry.notice && (
+                  <a class="pep" href={entry.notice}>
+                    Removal notice
+                  </a>
+                )}
+              </td>
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+  </section>
+
+  {
+    Object.entries(REASONS).map(
+      ([reason, [title, lede]]) =>
+        docsOnly[reason] && (
+          <section class="submodule">
+            <h2>
+              {title} <span class="count">{count(docsOnly[reason].length)}</span>
+            </h2>
+            <p class="lede">{lede}</p>
+            <ul class="names">
+              {docsOnly[reason].map((entry) => (
+                <li>
+                  <a href={entry.docs_url}>
+                    <code>{entry.name}</code>
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </section>
+        ),
+    )
+  }
+</Layout>

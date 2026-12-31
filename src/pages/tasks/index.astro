@@ -1,0 +1,23 @@
+---
+import { getCollection } from "astro:content";
+import Layout from "../../layouts/Layout.astro";
+
+const tasks = await getCollection("tasks");
+---
+
+<Layout title="Tasks">
+  <section class="first">
+    <h1>Tasks</h1>
+    {tasks.length === 0 && <p class="lede">None written yet.</p>}
+    <ul class="modules">
+      {
+        tasks.map((task) => (
+          <li>
+            <a href={`/tasks/${task.id}/`}>{task.data.title}</a>
+            <span class="summary">{task.data.summary}</span>
+          </li>
+        ))
+      }
+    </ul>
+  </section>
+</Layout>

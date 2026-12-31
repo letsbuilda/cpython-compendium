@@ -49,7 +49,7 @@ jobs:
         run: uv run ruff check --output-format=github .
 
       - name: Run mypy
-        run: uv run mypy --strict src noxfile.py
+        run: uv run mypy --strict compendium noxfile.py
 
       - name: Run ty
         run: uv run ty check --output-format=github .

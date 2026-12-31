@@ -11,6 +11,28 @@ updates:
     cooldown:
       default-days: 7
 
+  - package-ecosystem: npm
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      javascript-dependencies:
+        patterns:
+          - "*"
+        # @astrojs/check declares a peer range of typescript ^5 || ^6.
+        exclude-patterns:
+          - typescript
+    ignore:
+      - dependency-name: typescript
+        versions:
+          - ">=7"
+      # @types/node follows the Node major pinned in .nvmrc.
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
+    cooldown:
+      default-days: 7
+
   - package-ecosystem: uv
     directory: /
     schedule:

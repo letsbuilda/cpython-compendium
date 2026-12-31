@@ -1,0 +1,140 @@
+---
+import { getCollection, getEntry, render } from "astro:content";
+import Docstring from "../../components/Docstring.astro";
+import Entry from "../../components/Entry.astro";
+import Tags from "../../components/Tags.astro";
+import Layout from "../../layouts/Layout.astro";
+import { type Entity, KINDS, pages } from "../../lib/data";
+
+export const getStaticPaths = () =>
+  [...pages].map(([module, symbols]) => ({
+    params: { module },
+    props: { symbols },
+  }));
+
+interface Props {
+  symbols: Entity[];
+}
+
+const { module } = Astro.params;
+const { symbols } = Astro.props;
+const sections = [...Map.groupBy(symbols, (symbol) => symbol.module)].map(
+  ([submodule, members]) => ({
+    submodule,
+    head: members.find((member) => member.name === submodule),
+    members: members.filter((member) => member.name !== submodule),
+  }),
+);
+const kinds = KINDS.filter((kind) =>
+  symbols.some((symbol) => symbol.kind === kind),
+);
+const notes = new Map(
+  (await getCollection("notes")).map((note) => [note.id, note]),
+);
+const guide = await getEntry("guides", module);
+const Guide = guide ? (await render(guide)).Content : undefined;
+---
+
+<Layout title={module}>
+  <div class="reference">
+    <aside>
+      <p class="eyebrow"><a href="/">Modules</a></p>
+      <form class="controls" id="entity-filter">
+        <input
+          type="search"
+          name="text"
+          placeholder="Filter this page"
+          aria-label="Filter this page"
+        />
+        <select name="kind" aria-label="Kind">
+          <option value="">Every kind</option>
+          {kinds.map((kind) => <option>{kind}</option>)}
+        </select>
+        <label>
+          <input type="checkbox" name="status" value="missing" />
+          Only what the official docs leave out
+        </label>
+        <output id="shown"></output>
+      </form>
+      <ol class="contents">
+        {
+          sections.map(({ submodule }) => (
+            <li>
+              <a href={`#${submodule}`}>
+                <code>{submodule}</code>
+              </a>
+            </li>
+          ))
+        }
+      </ol>
+    </aside>
+    <div class="entries">
+      <h1><code>{module}</code></h1>
+      {Guide && <div class="doc guide"><Guide /></div>}
+      {
+        sections.map(({ submodule, head, members }) => (
+          <section
+            class="submodule"
+            id={submodule}
+            data-status={head?.documented_as ? "documented" : "missing"}
+          >
+            <h2>
+              <a href={`#${submodule}`}>
+                <code>{submodule}</code>
+              </a>
+            </h2>
+            {head && (
+              <>
+                <p class="tags">
+                  <Tags symbol={head} docs />
+                </p>
+                <Docstring text={head.doc} />
+              </>
+            )}
+            {members.map((member) => (
+              <Entry symbol={member} note={notes.get(member.name)} />
+            ))}
+          </section>
+        ))
+      }
+    </div>
+  </div>
+</Layout>
+
+<script>
+  const form = document.getElementById("entity-filter") as HTMLFormElement;
+  const sections = [...document.querySelectorAll<HTMLElement>(".submodule")];
+  const shown = document.getElementById("shown") as HTMLOutputElement;
+  const total = document.querySelectorAll(".entry").length;
+  const text = form.elements.namedItem("text") as HTMLInputElement;
+  const kind = form.elements.namedItem("kind") as HTMLSelectElement;
+  const status = form.elements.namedItem("status") as HTMLInputElement;
+
+  const apply = () => {
+    const wanted = text.value.trim().toLowerCase();
+    const filtering = status.checked || kind.value || wanted;
+    let visible = 0;
+    for (const section of sections) {
+      let visibleHere = 0;
+      for (const entry of section.querySelectorAll<HTMLElement>(".entry")) {
+        const matches =
+          (!status.checked || entry.dataset.status === "missing") &&
+          (!kind.value || entry.dataset.kind === kind.value) &&
+          (!wanted || (entry.dataset.name ?? "").includes(wanted));
+        entry.hidden = !matches;
+        if (matches) visibleHere += 1;
+      }
+      const sectionMatches =
+        !filtering ||
+        (!kind.value && !wanted && section.dataset.status === "missing");
+      section.hidden = visibleHere === 0 && !sectionMatches;
+      visible += visibleHere;
+    }
+    shown.textContent = filtering
+      ? `${visible.toLocaleString()} of ${total.toLocaleString()} shown`
+      : "";
+  };
+
+  form.addEventListener("input", apply);
+  form.addEventListener("submit", (event) => event.preventDefault());
+</script>

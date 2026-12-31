@@ -1,0 +1,57 @@
+name: Site lint and build
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  site:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - name: Set up Node.js
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      # A small real data set: this interpreter's own standard library.
+      - name: Write data files to build from
+        run: |
+          mkdir cells
+          version=$(uv run --locked --no-dev python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
+          uv run --no-sync compendium introspect -o "cells/stdlib_api_linux_py$version.jsonl"
+          uv run --no-sync compendium union cells
+          uv run --no-sync compendium data stdlib_api_union.jsonl --cells cells --target-version "$version"
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Type check
+        run: npm run typecheck
+
+      - name: Build
+        run: npm run build

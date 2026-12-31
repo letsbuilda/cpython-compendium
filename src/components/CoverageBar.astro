@@ -1,0 +1,15 @@
+---
+import { percent } from "../lib/data";
+
+interface Props {
+  done: number;
+  total: number;
+}
+
+const share = percent(Astro.props.done, Astro.props.total);
+---
+
+<div class="coverage">
+  <div class="bar"><span style={`width:${share}%`}></span></div>
+  {share}%
+</div>

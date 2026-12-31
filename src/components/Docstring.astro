@@ -1,0 +1,17 @@
+---
+import { prose } from "../lib/prose";
+
+interface Props {
+  text: string;
+}
+
+const blocks = prose(Astro.props.text);
+---
+
+<div class="doc">
+  {
+    blocks.map((block) =>
+      block.code ? <pre>{block.text}</pre> : <p set:html={block.html} />,
+    )
+  }
+</div>

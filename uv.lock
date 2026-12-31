@@ -148,7 +148,7 @@ wheels = [
 ]
 
 [[package]]
-name = "cpython-docs-compendium"
+name = "cpython-compendium"
 version = "2026.12.30"
 source = { editable = "." }
 dependencies = [

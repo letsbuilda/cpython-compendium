@@ -1,0 +1,41 @@
+---
+import { getCollection } from "astro:content";
+import CoverageReport from "../../components/CoverageReport.astro";
+import MetaNav from "../../components/MetaNav.astro";
+import Layout from "../../layouts/Layout.astro";
+import { count, KINDS, pages, symbols } from "../../lib/data";
+
+const written = new Set((await getCollection("notes")).map((note) => note.id));
+const guides = new Set((await getCollection("guides")).map((guide) => guide.id));
+const done = (names: typeof symbols) =>
+  names.filter((symbol) => written.has(symbol.name)).length;
+const kinds = KINDS.map((kind) => {
+  const ofKind = symbols.filter((symbol) => symbol.kind === kind);
+  return { label: kind, total: ofKind.length, done: done(ofKind) };
+});
+const modules = [...pages].map(([module, names]) => ({
+  label: module,
+  href: `/modules/${module}/`,
+  total: names.length,
+  done: done(names),
+}));
+const total = done(symbols);
+const guided = [...pages.keys()].filter((module) => guides.has(module)).length;
+---
+
+<Layout title="This site's coverage">
+  <MetaNav />
+  <h1>How much this site has written up</h1>
+  <p class="lede">
+    A name counts once it has a note of its own here, beyond the text Python
+    ships with. A module counts as guided once it has a guide.
+  </p>
+  <dl class="tiles">
+    <div><dt>Names found</dt><dd>{count(symbols.length)}</dd></div>
+    <div><dt>Written up</dt><dd>{count(total)}</dd></div>
+    <div><dt>To write</dt><dd>{count(symbols.length - total)}</dd></div>
+    <div><dt>Modules with a guide</dt><dd>{count(guided)} of {count(pages.size)}</dd></div>
+  </dl>
+
+  <CoverageReport done="Written up" left="To write" kinds={kinds} modules={modules} />
+</Layout>

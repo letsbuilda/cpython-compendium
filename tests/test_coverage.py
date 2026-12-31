@@ -5,8 +5,8 @@ import json
 import zlib
 from pathlib import Path
 
-from cpython_docs_compendium import coverage
-from cpython_docs_compendium.coverage import docs_names, python_names
+from compendium import coverage
+from compendium.coverage import docs_names, python_names
 
 
 def inventory(*entries: str) -> bytes:

@@ -7,8 +7,8 @@ import sys
 from pathlib import Path
 from types import ModuleType
 
-from cpython_docs_compendium import introspect
-from cpython_docs_compendium.introspect import Walker, stable_signature
+from compendium import introspect
+from compendium.introspect import Walker, stable_signature
 
 
 def module_of(name: str, **members: object) -> ModuleType:
