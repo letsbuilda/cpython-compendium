@@ -143,6 +143,7 @@ def aggregate(
     present_cells: defaultdict[str, set[str]] = defaultdict(set)  # qualname -> {cell_id}
     present_families: defaultdict[str, set[str]] = defaultdict(set)  # qualname -> {family}
     present_version_keys: defaultdict[str, set[VersionKey]] = defaultdict(set)  # qualname -> {version_key}
+    aliases: defaultdict[str, set[str]] = defaultdict(set)  # qualname -> every alias seen in any cell
     union_records: dict[str, Record] = {}
 
     # Stream cells oldest -> newest, letting the newer cell overwrite, so the union's base
@@ -153,12 +154,14 @@ def aggregate(
             present_cells[qualname].add(cell.cell_id)
             present_families[qualname].add(cell.family)
             present_version_keys[qualname].add(cell.version_key)
+            aliases[qualname].update(record.get("aliases", []))
             union_records[qualname] = record
 
     union = sorted(present_cells)
     matrix_keys = sorted({cell.version_key for cell in cells})
     for qualname in union:
         record = dict(union_records[qualname])
+        record["aliases"] = sorted(aliases[qualname])
         record["cells"] = sorted(present_cells[qualname])
         record["n_cells"] = len(record["cells"])
         record["added_in"], record["removed_in"], record["presence_gaps"] = version_span(

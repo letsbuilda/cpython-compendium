@@ -155,6 +155,25 @@ def documented_names(version: str, inventory_dir: str | None = None) -> tuple[se
     return {obj.name for obj in inventory.objects if obj.domain == "py"}, used_dev
 
 
+def alias_index(union: list[Record]) -> dict[str, list[str]]:
+    """Map each qualname to its aliases, for every record that has any."""
+    return {record["qualname"]: record["aliases"] for record in union if record.get("aliases")}
+
+
+def spellings(qualname: str, aliases: dict[str, list[str]]) -> set[str]:
+    """Every docs-canonical name one entity can be documented under.
+
+    Covers its own name, its aliases, and the names it gets through an aliased ancestor
+    (``asyncio.futures.Future.result`` is also ``asyncio.Future.result``).
+    """
+    names = {qualname, *aliases.get(qualname, [])}
+    ancestor = qualname.rpartition(".")[0]
+    while ancestor:
+        names.update(alias + qualname[len(ancestor) :] for alias in aliases.get(ancestor, []))
+        ancestor = ancestor.rpartition(".")[0]
+    return {normalize(name) for name in names}
+
+
 def build_surface(union: list[Record], version: str) -> dict[str, Record]:
     """norm-qualname -> representative record, for one minor, OS-unioned."""
     surface: dict[str, Record] = {}
@@ -178,17 +197,24 @@ def diff_version(
     """Split one minor's surface into (summary, surface, missing, docs-only)."""
     surface = build_surface(union, version)
     documented_upstream, used_dev = documented_names(version, inventory_dir)
+    aliases = alias_index(union)
     surface_names = set(surface)
-    covered = surface_names & documented_upstream
-    missing_from_official_docs = surface_names - documented_upstream
-    docs_only = documented_upstream - surface_names
+    covered = set()
+    known_names: set[str] = set()
+    for name, record in surface.items():
+        names = spellings(record["qualname"], aliases) | {name}
+        known_names |= names
+        if names & documented_upstream:
+            covered.add(name)
+    missing_from_official_docs = surface_names - covered
+    docs_only = documented_upstream - known_names
 
     by_module: dict[str, Record] = {}
     for name, record in surface.items():
         module = normalize_module(record["module"])
         bucket = by_module.setdefault(module, {"surface": 0, "covered": 0})
         bucket["surface"] += 1
-        if name in documented_upstream:
+        if name in covered:
             bucket["covered"] += 1
     for bucket in by_module.values():
         bucket["coverage_pct"] = percent(bucket["covered"], bucket["surface"])

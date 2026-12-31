@@ -68,6 +68,19 @@ jobs:
           # The script writes the $GITHUB_STEP_SUMMARY summary and fails on a tiny dump.
           python tools/stdlib_introspect.py -o "$OUT" "${flags[@]}"
 
+      - name: Check the dump is reproducible
+        shell: bash
+        env:
+          INCLUDE_DUNDERS: ${{ github.event.inputs.include_dunders || 'false' }}
+          INCLUDE_PRIVATE: ${{ github.event.inputs.include_private || 'false' }}
+          OUT: stdlib_api_${{ matrix.os }}_py${{ matrix.python-version }}.jsonl
+        run: |
+          flags=()
+          [ "$INCLUDE_DUNDERS" = "true" ] && flags+=(--include-dunders)
+          [ "$INCLUDE_PRIVATE" = "true" ] && flags+=(--include-private)
+          env -u GITHUB_STEP_SUMMARY python tools/stdlib_introspect.py -o second_run.jsonl "${flags[@]}" > /dev/null
+          cmp "$OUT" second_run.jsonl
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()   # upload even a gate-failed cell's dump, for debugging
         with:
