@@ -109,6 +109,14 @@ class Inventories:
         response.raise_for_status()
         return python_names(response.content or b""), used_dev
 
+    def page(self, address: str) -> str:
+        """Return a docs page's HTML, or nothing when it cannot be had."""
+        if self.directory:
+            local = self.directory / address.removeprefix("https://").partition("#")[0]
+            return local.read_text() if local.exists() else ""
+        response = self.session.get(address)
+        return (response.text or "") if response.ok else ""
+
 
 @dataclass
 class VersionCoverage:

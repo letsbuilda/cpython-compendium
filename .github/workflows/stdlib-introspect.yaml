@@ -178,10 +178,18 @@ jobs:
           retention-days: 30
           if-no-files-found: warn
 
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: stdlib_api_*_py*
+          merge-multiple: true
+          path: cells
+
       - name: Build the site
         env:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-        run: uv run --no-sync compendium site stdlib_api_union.jsonl --target-version "$TARGET_VERSION" --run-url "$RUN_URL"
+        run: >
+          uv run --no-sync compendium site stdlib_api_union.jsonl --cells cells
+          --target-version "$TARGET_VERSION" --run-url "$RUN_URL"
 
       - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
         with:
