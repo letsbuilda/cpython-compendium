@@ -128,8 +128,8 @@ def signature_of(entity: object) -> tuple[str | None, str]:
     return (text_signature, "text_signature") if text_signature else (None, "none")
 
 
-def docstring_of(entity: object) -> tuple[bool, bool, str]:
-    """Return (has_own_doc, has_resolved_doc, first_line)."""
+def docstring_of(entity: object) -> tuple[bool, str]:
+    """Return (has_own_doc, resolved docstring)."""
     own_doc = getattr(entity, "__doc__", None)
     if (
         own_doc is not None
@@ -138,12 +138,10 @@ def docstring_of(entity: object) -> tuple[bool, bool, str]:
         and own_doc == getattr(type(entity), "__doc__", None)
     ):
         # A plain value (math.pi) reaches its type's docstring, which documents the type.
-        return False, False, ""
+        return False, ""
     resolved_doc = inspect.getdoc(entity)
-    first_line = ""
-    if resolved_doc and resolved_doc.strip():
-        first_line = resolved_doc.strip().splitlines()[0][:DOC_FIRSTLINE_LIMIT]
-    return bool(own_doc), bool(resolved_doc), first_line
+    # A docstring can be any object; only text is documentation.
+    return bool(own_doc), stable_text(resolved_doc.strip()) if isinstance(resolved_doc, str) else ""
 
 
 def kind_of(entity: object, *, in_class: bool) -> str:
@@ -346,7 +344,7 @@ class Walker:
     def record(self, name: Name, kind: str, entity: object) -> None:
         """Store the record for one entity."""
         signature, signature_source = signature_of(entity) if kind in SIGNATURE_KINDS else (None, "n/a")
-        has_own_doc, has_resolved_doc, first_line = docstring_of(entity)
+        has_own_doc, doc = docstring_of(entity)
         self.records[name.qualname] = {
             "qualname": name.qualname,
             "kind": kind,
@@ -357,8 +355,9 @@ class Walker:
             "signature": signature,
             "sig_source": signature_source,
             "doc_own": has_own_doc,
-            "doc_resolved": has_resolved_doc,
-            "doc_firstline": first_line,
+            "doc_resolved": bool(doc),
+            "doc_firstline": doc.splitlines()[0][:DOC_FIRSTLINE_LIMIT] if doc else "",
+            "doc": doc,
             "aliases": [],
         }
 

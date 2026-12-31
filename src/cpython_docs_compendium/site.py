@@ -1,7 +1,9 @@
-"""Build the browsable site: the target version's surface, module by module."""
+"""Build the site: a reference to the target version's standard library, module by module."""
 
 import argparse
 import html
+import json
+import re
 import shutil
 from collections import defaultdict
 from collections.abc import Iterable
@@ -11,12 +13,32 @@ from importlib import resources
 from pathlib import Path
 from string.templatelib import Template
 
-from .common import Record, read_records, write_records
+from .common import Record, format_version, write_records
+from .common import read_records as read_union
 from .coverage import Coverage, Inventories, VersionCoverage, docs_name, percent
+from .introspect import SKIPPED_MODULES, TEST_PACKAGES, is_dunder, is_private
+from .union import find_cells
 
 REPOSITORY_URL = "https://github.com/letsbuilda/cpython-docs-compendium"
 STATIC_FILES = ("site.css", "site.js")
 KINDS = ("module", "class", "exception", "function", "method", "property", "descriptor", "data")
+KEYWORDS = {"class": "class", "exception": "exception", "module": "module", "property": "property"}
+PEP_LINK = re.compile(r"https://peps\.python\.org/pep-(\d{4})/")
+INLINE_CODE = re.compile(r"``(.+?)``")
+
+REASONS = {
+    "special": (
+        "Special methods",
+        "Methods such as __eq__ that the docs describe once, on object. The reference leaves dunder methods out.",
+    ),
+    "private": ("Private names", "Names that start with an underscore, which the reference leaves out."),
+    "skipped": ("Not scanned", "Packages the nightly run does not import, such as the test suite."),
+    "attribute": (
+        "Attributes of a value",
+        "Members of something that only exists at run time, such as a field of sys.flags or an instance attribute.",
+    ),
+    "unknown": ("Not found", "Names no interpreter exposed, for a reason this site cannot tell."),
+}
 
 
 class Markup(str):
@@ -54,6 +76,19 @@ def bar(covered: int, total: int) -> Template:
     return t'<div class="coverage"><div class="bar"><span style="width:{share}%"></span></div>{share}%</div>'
 
 
+def prose(text: str) -> list[Template]:
+    """Return a docstring as paragraphs, keeping indented and doctest blocks as written."""
+    blocks = []
+    for block in re.split(r"\n\s*\n", text):
+        lines = block.splitlines()
+        if any(line.startswith((">>>", "    ", "\t")) for line in lines):
+            blocks.append(t"<pre>{block}</pre>")
+        else:
+            code = INLINE_CODE.sub(r"<code>\1</code>", html.escape(" ".join(line.strip() for line in lines)))
+            blocks.append(t"<p>{Markup(code)}</p>")
+    return blocks
+
+
 @dataclass
 class Entity:
     """One name of the target version's surface, as the site shows it."""
@@ -79,29 +114,51 @@ class Entity:
         """Return the name without its module."""
         return self.name.removeprefix(f"{self.module}.") or self.name
 
-    def row(self, all_families: list[str], floor: str) -> Template:
-        """Return the entity's table row."""
-        record = self.record
+    @property
+    def address(self) -> str:
+        """Return the entity's place on the site, from the site root."""
+        return f"modules/{self.top_level}.html#{self.name}"
+
+    def notes(self, all_families: list[str], floor: str) -> list[Template]:
+        """Return the tags saying where and since when the entity exists."""
         notes = []
-        if record["added_in"] != f"<={floor}":
-            notes.append(t'<span class="note">new in {record["added_in"]}</span>')
+        if self.record["added_in"] != f"<={floor}":
+            notes.append(t'<span class="tag">new in {self.record["added_in"]}</span>')
         if self.families != all_families:
-            notes.append(t'<span class="note">{", ".join(self.families)} only</span>')
+            notes.append(t'<span class="tag">{", ".join(self.families)} only</span>')
+        return notes
+
+    def entry(self, all_families: list[str], floor: str) -> Template:
+        """Return the entity's reference entry."""
+        record = self.record
         if self.documented_as is None:
-            status = t'<span class="status missing">Missing</span>'
+            docs = t'<span class="tag undocumented">not in the official docs</span>'
         else:
-            under = "" if self.documented_as == self.name else t'<span class="under">as {self.documented_as}</span>'
-            status = t'<a class="status documented" href="{self.docs_url}">Documented</a>{under}'
+            docs = t'<a class="tag" href="{self.docs_url}">official docs</a>'
         signature = record["signature"] if record["kind"] != "module" else None
+        depth = min(self.short_name.count("."), 2) if record["kind"] != "module" else 0
         state = "documented" if self.documented_as else "missing"
-        return t"""<tr data-status="{state}" data-kind="{record["kind"]}" data-name="{self.name.lower()}">
-<td class="name"><code>{self.short_name}</code><span class="signature">{signature}</span>
-<div class="summary">{record["doc_firstline"]}</div></td>
-<td class="kind">{record["kind"]}</td>
-<td>{status}</td>
-<td>{notes}</td>
-</tr>
+        keyword = KEYWORDS.get(record["kind"])
+        return t"""<article class="entry depth-{depth}" id="{self.name}"
+ data-status="{state}" data-kind="{record["kind"]}" data-name="{self.name.lower()}">
+<header>
+<h3><span class="keyword">{keyword}</span>
+<a href="#{self.name}"><code>{self.short_name}</code></a><span class="signature">{signature}</span></h3>
+<p class="tags"><span class="tag kind">{record["kind"]}</span>{self.notes(all_families, floor)}{docs}</p>
+</header>
+<div class="doc">{prose(record.get("doc") or record["doc_firstline"])}</div>
+</article>
 """
+
+
+@dataclass
+class Removed:
+    """A documented name that an older Python had and the target does not."""
+
+    name: str
+    removed_in: str
+    docs_url: str
+    peps: list[str]
 
 
 @dataclass
@@ -110,7 +167,17 @@ class Site:
 
     coverage: Coverage
     target: VersionCoverage
+    cells: Path | None
     run_url: str | None
+
+    @cached_property
+    def target_records(self) -> dict[str, Record]:
+        """Return the target version's own records, so its text is not a newer version's."""
+        records: dict[str, Record] = {}
+        for cell in find_cells(self.cells) if self.cells else []:
+            if format_version(cell.version) == self.target.version:
+                records = cell.load() | records
+        return records
 
     @cached_property
     def entities(self) -> list[Entity]:
@@ -121,7 +188,8 @@ class Site:
             documented_as = self.target.covered.get(name)
             families = sorted({cell.removesuffix(marker) for cell in record["cells"] if cell.endswith(marker)})
             docs_url = self.target.docs_url(documented_as) if documented_as else None
-            entities.append(Entity(name, record, documented_as, docs_url, families))
+            shown = record | self.target_records.get(record["qualname"], {})
+            entities.append(Entity(name, shown, documented_as, docs_url, families))
         return entities
 
     @cached_property
@@ -130,12 +198,56 @@ class Site:
         return sorted({family for entity in self.entities for family in entity.families})
 
     @cached_property
+    def floor(self) -> str:
+        """Return the oldest version compared."""
+        return next(iter(self.coverage.versions))
+
+    @cached_property
     def pages(self) -> dict[str, list[Entity]]:
         """Return the entities of each top-level module."""
         pages: defaultdict[str, list[Entity]] = defaultdict(list)
         for entity in self.entities:
             pages[entity.top_level].append(entity)
         return dict(sorted(pages.items()))
+
+    @cached_property
+    def departed(self) -> dict[str, Record]:
+        """Return docs name -> record for everything an older Python had and the target lacks."""
+        marker = f"-py{self.target.version}"
+        departed: dict[str, Record] = {}
+        for record in self.coverage.union:
+            if record["removed_in"] and not any(cell.endswith(marker) for cell in record["cells"]):
+                for name in (record["qualname"], *record["aliases"]):
+                    departed.setdefault(docs_name(name), record)
+        return departed
+
+    @cached_property
+    def docs_only(self) -> tuple[list[Removed], dict[str, list[str]]]:
+        """Split the docs-only names into the removed ones and the rest, by reason."""
+        removed: list[Removed] = []
+        reasons: defaultdict[str, list[str]] = defaultdict(list)
+        known = self.target.surface.keys() | self.target.documented.keys() - self.target.docs_only
+        for name in sorted(self.target.docs_only):
+            parts = name.split(".")
+            ancestors = [".".join(parts[:length]) for length in range(len(parts), 0, -1)]
+            gone = next((self.departed[ancestor] for ancestor in ancestors if ancestor in self.departed), None)
+            if gone:
+                address = self.target.docs_url(name)
+                peps = []
+                if gone["kind"] == "module" and docs_name(gone["qualname"]) == name:
+                    peps = sorted(set(PEP_LINK.findall(self.coverage.inventories.page(address))))
+                removed.append(Removed(name, gone["removed_in"], address, peps))
+            elif parts[0] in SKIPPED_MODULES | TEST_PACKAGES:
+                reasons["skipped"].append(name)
+            elif is_dunder(parts[-1]):
+                reasons["special"].append(name)
+            elif any(is_private(part) for part in parts):
+                reasons["private"].append(name)
+            elif len(parts) > 1 and ancestors[1] in known:
+                reasons["attribute"].append(name)
+            else:
+                reasons["unknown"].append(name)
+        return removed, reasons
 
     def page(self, title: str, root: str, body: Template) -> str:
         """Wrap a page body in the shared layout."""
@@ -150,12 +262,16 @@ class Site:
 <title>{title}</title>
 <link rel="stylesheet" href="{root}site.css">
 </head>
-<body>
+<body data-root="{root}">
 <header class="masthead">
 <a class="brand" href="{root}index.html">CPython docs compendium</a>
+<div class="search">
+<input type="search" id="search" placeholder="Search every name" aria-label="Search every name" autocomplete="off">
+<ol id="results" hidden></ol>
+</div>
 <nav>
 <a href="{root}index.html">Modules</a>
-<a href="{root}docs-only.html">Docs only</a>
+<a href="{root}meta/index.html">Meta</a>
 <a href="{REPOSITORY_URL}">Source</a>
 </nav>
 </header>
@@ -173,7 +289,106 @@ Built from {source} of the nightly introspection.
         )
 
     def index(self) -> str:
-        """Return the home page: the headline, each version, each module."""
+        """Return the home page: every module, and the ones that have left."""
+        undocumented = len(self.target.missing)
+        cards = []
+        for module, entities in self.pages.items():
+            head = next((entity for entity in entities if entity.name == module), entities[0])
+            summary = head.record["doc_firstline"] if head.name == module else ""
+            cards.append(
+                t"""<li data-name="{module.lower()}"><a href="modules/{module}.html"><code>{module}</code></a>
+<span class="summary">{summary}</span>{head.notes(self.families, self.floor) if head.name == module else ""}</li>
+""",
+            )
+        removed_modules = [
+            t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
+<td>{entry.removed_in}</td>
+<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
+"""
+            for entry in self.docs_only[0]
+            if "." not in entry.name and self.departed[entry.name]["kind"] == "module"
+        ]
+        body = t"""<section class="hero">
+<p class="eyebrow">Python {self.target.version}</p>
+<h1>The standard library, all of it</h1>
+<p class="lede">A reference to every public module, class and function that ships with Python, read from the
+interpreters themselves each night. It includes the {undocumented:,} names the official documentation leaves out,
+and links to docs.python.org for the ones it covers.</p>
+</section>
+
+<section>
+<div class="heading-row">
+<h2>Modules</h2>
+<input type="search" id="module-filter" placeholder="Filter modules" aria-label="Filter modules">
+</div>
+<ul class="modules" id="modules">
+{cards}</ul>
+</section>
+
+<section>
+<h2>No longer in the standard library</h2>
+<p class="lede">Modules an older Python had. The official docs keep a page for each that says where it went.</p>
+<table class="plain">
+<thead><tr><th>Module</th><th>Removed in</th><th>Why</th></tr></thead>
+<tbody>
+{removed_modules}</tbody>
+</table>
+</section>
+"""
+        return self.page("CPython docs compendium", "", body)
+
+    def module(self, module: str, entities: list[Entity]) -> str:
+        """Return one top-level module's page, a section per submodule."""
+        sections: defaultdict[str, list[Entity]] = defaultdict(list)
+        for entity in entities:
+            sections[entity.module].append(entity)
+        blocks = []
+        for submodule, members in sections.items():
+            head = next((member for member in members if member.name == submodule), None)
+            if head is None:
+                intro = t""
+            else:
+                docs = (
+                    t'<a class="tag" href="{head.docs_url}">official docs</a>'
+                    if head.docs_url
+                    else t'<span class="tag undocumented">not in the official docs</span>'
+                )
+                intro = t"""<p class="tags">{head.notes(self.families, self.floor)}{docs}</p>
+<div class="doc">{prose(head.record.get("doc") or head.record["doc_firstline"])}</div>"""
+            state = "documented" if head and head.documented_as else "missing"
+            blocks.append(
+                t"""<section class="submodule" id="{submodule}" data-status="{state}">
+<h2><a href="#{submodule}"><code>{submodule}</code></a></h2>
+{intro}
+{[member.entry(self.families, self.floor) for member in members if member is not head]}</section>
+""",
+            )
+        contents = [t'<li><a href="#{submodule}"><code>{submodule}</code></a></li>' for submodule in sections]
+        kinds = sorted({entity.record["kind"] for entity in entities}, key=KINDS.index)
+        body = t"""<div class="reference">
+<aside>
+<p class="eyebrow"><a href="../index.html">Modules</a></p>
+<form class="controls" id="entity-filter">
+<input type="search" name="text" placeholder="Filter this page" aria-label="Filter this page">
+<select name="kind" aria-label="Kind">
+<option value="">Every kind</option>
+{[t"<option>{kind}</option>" for kind in kinds]}
+</select>
+<label><input type="checkbox" name="status" value="missing"> Only what the official docs leave out</label>
+<output id="shown"></output>
+</form>
+<ol class="contents">
+{contents}</ol>
+</aside>
+<div class="entries">
+<h1><code>{module}</code></h1>
+{blocks}</div>
+</div>
+"""
+        return self.page(f"{module} · CPython docs compendium", "../", body)
+
+    def meta(self) -> str:
+        """Return the coverage page: how much of each version, kind and module the docs list."""
         target = self.target
         surface, covered, missing = len(target.surface), len(target.covered), len(target.missing)
         version_rows = [
@@ -199,7 +414,7 @@ Built from {source} of the nightly introspection.
             documented = sum(1 for entity in entities if entity.documented_as)
             module_rows.append(
                 t"""<tr data-name="{module.lower()}">
-<th scope="row" data-value="{module}"><a href="modules/{module}.html"><code>{module}</code></a></th>
+<th scope="row" data-value="{module}"><a href="../modules/{module}.html"><code>{module}</code></a></th>
 <td data-value="{len(entities)}">{len(entities):,}</td>
 <td data-value="{documented}">{documented:,}</td>
 <td data-value="{len(entities) - documented}">{len(entities) - documented:,}</td>
@@ -208,10 +423,10 @@ Built from {source} of the nightly introspection.
 """,
             )
         body = t"""<section class="hero">
-<p class="eyebrow">Python {target.version} standard library</p>
-<h1><strong>{missing:,}</strong> of {surface:,} public names are not on docs.python.org</h1>
-<p class="lede">Every night each supported Python, on each operating system, is asked what its standard library
-contains. The answers are merged and checked against the index of the official documentation.</p>
+<p class="eyebrow">Meta / Python {target.version}</p>
+<h1>How much the official docs cover</h1>
+<p class="lede">Each night every supported Python, on each operating system, is asked what its standard library
+contains. The answers are merged and checked against the index of docs.python.org.</p>
 <dl class="tiles">
 <div><dt>Names found</dt><dd>{surface:,}</dd></div>
 <div><dt>Documented</dt><dd>{covered:,}</dd></div>
@@ -244,7 +459,7 @@ contains. The answers are merged and checked against the index of the official d
 
 <section>
 <div class="heading-row">
-<h2>Modules</h2>
+<h2>By module</h2>
 <input type="search" id="module-filter" placeholder="Filter modules" aria-label="Filter modules">
 </div>
 <table class="numbers sortable" id="modules">
@@ -258,104 +473,86 @@ contains. The answers are merged and checked against the index of the official d
 </table>
 </section>
 """
-        return self.page("CPython docs compendium", "", body)
+        return self.page("Meta · CPython docs compendium", "../", body)
 
-    def module(self, module: str, entities: list[Entity]) -> str:
-        """Return one top-level module's page, a section per submodule."""
-        floor = next(iter(self.coverage.versions))
-        documented = sum(1 for entity in entities if entity.documented_as)
-        sections: defaultdict[str, list[Entity]] = defaultdict(list)
-        for entity in entities:
-            sections[entity.module].append(entity)
-        tables = [
-            t"""<section class="submodule">
-<h2><code>{submodule}</code> <span class="count">{len(members):,} names</span></h2>
-<table class="entities">
-<thead><tr><th>Name</th><th>Kind</th><th>Docs</th><th>Notes</th></tr></thead>
-<tbody>
-{[member.row(self.families, floor) for member in members]}</tbody>
-</table>
-</section>
+    def docs_only_page(self) -> str:
+        """Return the page of documented names the target does not expose, by reason."""
+        removed, reasons = self.docs_only
+        removed_rows = [
+            t"""<tr><th scope="row"><a href="{entry.docs_url}"><code>{entry.name}</code></a></th>
+<td>{entry.removed_in}</td>
+<td>{[t'<a class="pep" href="https://peps.python.org/pep-{pep}/">PEP {int(pep)}</a>' for pep in entry.peps]}</td></tr>
 """
-            for submodule, members in sections.items()
+            for entry in removed
         ]
-        kinds = sorted({entity.record["kind"] for entity in entities}, key=KINDS.index)
-        body = t"""<p class="eyebrow"><a href="../index.html">Modules</a> / Python {self.target.version}</p>
-<h1><code>{module}</code></h1>
-<p class="lede"><strong>{len(entities) - documented:,}</strong> of {len(entities):,} names
-are missing from the docs.</p>
-{bar(documented, len(entities))}
-
-<form class="controls" id="entity-filter">
-<fieldset>
-<label><input type="radio" name="status" value="" checked> All</label>
-<label><input type="radio" name="status" value="missing"> Missing</label>
-<label><input type="radio" name="status" value="documented"> Documented</label>
-</fieldset>
-<select name="kind" aria-label="Kind">
-<option value="">Every kind</option>
-{[t"<option>{kind}</option>" for kind in kinds]}
-</select>
-<input type="search" name="text" placeholder="Filter names" aria-label="Filter names">
-<output id="shown"></output>
-</form>
-
-{tables}"""
-        return self.page(f"{module} · CPython docs compendium", "../", body)
-
-    def docs_only(self) -> str:
-        """Return the page of documented names that no interpreter exposed."""
-        groups: defaultdict[str, list[str]] = defaultdict(list)
-        for name in sorted(self.target.docs_only):
-            groups[name.partition(".")[0] if "." in name else "builtins"].append(name)
-        lists = [
+        sections = [
             t"""<section class="submodule">
-<h2><code>{group}</code> <span class="count">{len(names):,} names</span></h2>
+<h2>{REASONS[reason][0]} <span class="count">{len(reasons[reason]):,}</span></h2>
+<p class="lede">{REASONS[reason][1]}</p>
 <ul class="names">
-{[t'<li><a href="{self.target.docs_url(name)}"><code>{name}</code></a></li>' for name in names]}
+{[t'<li><a href="{self.target.docs_url(name)}"><code>{name}</code></a></li>' for name in reasons[reason]]}
 </ul>
 </section>
 """
-            for group, names in sorted(groups.items())
+            for reason in REASONS
+            if reasons[reason]
         ]
-        body = t"""<p class="eyebrow"><a href="index.html">Modules</a> / Python {self.target.version}</p>
+        body = t"""<p class="eyebrow"><a href="index.html">Meta</a> / Python {self.target.version}</p>
 <h1>In the docs only</h1>
-<p class="lede"><strong>{len(self.target.docs_only):,}</strong> names are in the docs.python.org index but were
-not found in any interpreter. Some are removed or renamed API the docs still carry. Others are things
-introspection cannot see, such as instance attributes and methods of built-in types.</p>
-{lists}"""
-        return self.page("Docs only · CPython docs compendium", "", body)
+<p class="lede"><strong>{len(self.target.docs_only):,}</strong> names are in the docs.python.org index and not in
+the reference here. Each is listed under the reason.</p>
+
+<section class="submodule">
+<h2>Removed <span class="count">{len(removed):,}</span></h2>
+<p class="lede">Names an older Python had. The docs keep them to say where they went.</p>
+<table class="plain">
+<thead><tr><th>Name</th><th>Removed in</th><th>Why</th></tr></thead>
+<tbody>
+{removed_rows}</tbody>
+</table>
+</section>
+
+{sections}"""
+        return self.page("Docs only · CPython docs compendium", "../", body)
 
     def write(self, directory: Path) -> None:
         """Write every page and static file."""
-        (directory / "modules").mkdir(parents=True, exist_ok=True)
+        for folder in ("modules", "meta"):
+            (directory / folder).mkdir(parents=True, exist_ok=True)
         for name in STATIC_FILES:
             shutil.copyfile(str(resources.files(__package__) / name), directory / name)
-        pages = {"index.html": self.index(), "docs-only.html": self.docs_only()}
+        pages = {
+            "index.html": self.index(),
+            "meta/index.html": self.meta(),
+            "meta/docs-only.html": self.docs_only_page(),
+        }
         pages |= {f"modules/{module}.html": self.module(module, entities) for module, entities in self.pages.items()}
         for path, content in pages.items():
             (directory / path).write_text(content, newline="\n")
-        self.coverage.write_summary(directory / "coverage.json", self.target)
-        write_records(directory / "missing.jsonl", self.target.gap())
+        search = [[entity.name, entity.record["kind"], entity.top_level] for entity in self.entities]
+        (directory / "search.json").write_text(json.dumps(search, separators=(",", ":")), newline="\n")
+        self.coverage.write_summary(directory / "meta" / "coverage.json", self.target)
+        write_records(directory / "meta" / "missing.jsonl", self.target.gap())
 
 
 def configure(parser: argparse.ArgumentParser) -> None:
     """Add the site command's arguments."""
     parser.add_argument("union", type=Path, help="stdlib_api_union.jsonl from the union command")
+    parser.add_argument("--cells", type=Path, metavar="DIR", help="the dumps, to show the target version's own text")
     parser.add_argument("--target-version", help="version the site shows (default: the second-highest)")
     parser.add_argument("-o", "--output", type=Path, default=Path("site"))
     parser.add_argument(
         "--inventory-dir",
         type=Path,
         metavar="DIR",
-        help="read <version>.inv from here instead of fetching it",
+        help="read <version>.inv and docs pages from here instead of fetching them",
     )
     parser.add_argument("--run-url", help="address of the run the data came from, linked in the footer")
 
 
 def run(options: argparse.Namespace) -> None:
     """Build the site."""
-    coverage = Coverage(list(read_records(options.union)), Inventories(options.inventory_dir))
-    site = Site(coverage, coverage.target(options.target_version), options.run_url)
+    coverage = Coverage(list(read_union(options.union)), Inventories(options.inventory_dir))
+    site = Site(coverage, coverage.target(options.target_version), options.cells, options.run_url)
     site.write(options.output)
-    print(f"wrote {len(site.pages) + 2} pages to {options.output}")
+    print(f"wrote {len(site.pages) + 3} pages to {options.output}")
