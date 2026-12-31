@@ -300,9 +300,15 @@ class Walker:
             self.walk_class(entity, name)
 
     def walk_class(self, owner: object, name: Name) -> None:
-        """Record the members a class defines itself."""
+        """Record the members a class defines itself, and every field of a named tuple."""
         owner_qualname = getattr(owner, "__qualname__", None)
-        for short_name, value in sorted(vars(owner).items()):
+        members = dict(vars(owner))
+        if isinstance(owner, type) and issubclass(owner, tuple):
+            # inspect.FrameInfo gets its fields from a private named tuple it is built on.
+            for field_name in getattr(owner, "_fields", ()):
+                if isinstance(field_name, str):
+                    members.setdefault(field_name, inspect.getattr_static(owner, field_name, None))
+        for short_name, value in sorted(members.items()):
             if self.hidden(short_name):
                 continue
             member = unwrapped(value)
