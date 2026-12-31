@@ -49,28 +49,10 @@ jobs:
         run: uv run ruff check --output-format=github .
 
       - name: Run mypy
-        run: uv run mypy --strict tools/ noxfile.py
+        run: uv run mypy --strict src noxfile.py
 
       - name: Run ty
         run: uv run ty check --output-format=github .
 
-  reproducible:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Setup Python
-        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
-        with:
-          python-version-file: "pyproject.toml"
-
-      - name: Introspect twice and compare
-        run: |
-          PYTHONHASHSEED=1 python tools/stdlib_introspect.py -o first_run.jsonl > /dev/null
-          PYTHONHASHSEED=2 python tools/stdlib_introspect.py -o second_run.jsonl > /dev/null
-          cmp first_run.jsonl second_run.jsonl
+      - name: Run tests
+        run: uv run pytest
