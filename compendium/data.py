@@ -191,11 +191,11 @@ class Data:
 
         A stub's ``...`` default is filled in from what the interpreter reported.
         """
-        typed = self.typeshed.signatures(self.target.version)
+        typed = self.typeshed.reader(self.target.version)
         for entity in self.entities:
             record = entity.record
             names = (entity.name, record["qualname"], *record["aliases"])
-            found = next((typed[name] for name in names if typed.get(name)), None)
+            found = next(filter(None, map(typed.find, names)), None)
             if found and record["kind"] != "module":
                 defaults = real_defaults(record["signature"])
                 yield {

@@ -8,6 +8,7 @@ from typing import Final, overload
 
 LIMIT: Final[int]
 NAME: Final = "x"
+OTHER: Final = LIMIT
 
 def plain(text: str, /, count: int = ..., *rest: str, flag: bool = ..., **more: object) -> str: ...
 @overload
@@ -84,4 +85,39 @@ def test_a_bare_final_has_no_type_to_show() -> None:
     signatures = read((3, 14)).signatures
 
     assert signatures["home.LIMIT"][0].render({}) == ": int"
-    assert "home.NAME" not in signatures
+    assert signatures["home.NAME"][0].render({}) == ": str"
+    assert "home.OTHER" not in signatures
+
+
+BASE = """
+from typing import Final
+
+SIZE: Final = 4
+
+class Base:
+    def __init__(self, name: str) -> None: ...
+    def run(self, times: int) -> bool: ...
+"""
+
+CHILD = """
+from ._base import *
+from ._base import Base as Parent
+
+class Child(Parent):
+    def stop(self) -> None: ...
+
+Other = Child
+"""
+
+
+def test_inherited_and_reexported_names_are_found() -> None:
+    reader = Reader((3, 14))
+    reader.read("pack._base", BASE)
+    reader.read("pack", CHILD, package=True)
+
+    assert reader.find("pack.Child.run")[0].render({}) == "(self, times: int) -> bool"
+    assert reader.find("pack.Child")[0].render({}) == "(name: str)"
+    assert reader.find("pack.Other.stop")[0].render({}) == "(self) -> None"
+    assert reader.find("pack.SIZE")[0].render({}) == ": int"
+    assert reader.find("pack.Base.run") == reader.find("pack._base.Base.run")
+    assert reader.find("pack.Child.missing") == []

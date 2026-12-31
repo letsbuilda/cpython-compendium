@@ -5,6 +5,7 @@ import copy
 import functools
 import io
 import tarfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -21,6 +22,7 @@ COMPARISONS: dict[type[ast.cmpop], str] = {
     ast.NotEq: "__ne__",
 }
 ACCESSORS = {"setter", "deleter"}
+LONGEST_CHAIN = 12
 
 
 @dataclass
@@ -121,6 +123,14 @@ def value_type(annotation: ast.expr) -> ast.expr | None:
     return None if decorator_name(annotation) in {"Final", "ClassVar", "TypeAlias"} else annotation
 
 
+def literal_type(value: ast.expr | None) -> ast.expr | None:
+    """Return the type of a ``Final = 5`` value, where the value is a plain literal."""
+    if isinstance(value, ast.UnaryOp):
+        return literal_type(value.operand)
+    plain = isinstance(value, ast.Constant) and isinstance(value.value, int | float | str | bytes)
+    return ast.Name(type(value.value).__name__) if plain and isinstance(value, ast.Constant) else None
+
+
 def decorator_name(node: ast.expr) -> str:
     """Return a decorator's last name: ``overload`` for ``@typing.overload``."""
     if isinstance(node, ast.Call):
@@ -130,15 +140,36 @@ def decorator_name(node: ast.expr) -> str:
     return node.id if isinstance(node, ast.Name) else ""
 
 
+def dotted(node: ast.expr) -> str:
+    """Return a base class as a dotted name, without its type arguments."""
+    if isinstance(node, ast.Subscript):
+        return dotted(node.value)
+    if isinstance(node, ast.Attribute):
+        return f"{dotted(node.value)}.{node.attr}"
+    return node.id if isinstance(node, ast.Name) else ""
+
+
 @dataclass
 class Reader:
     """Reads stubs as they apply to one Python version, on any system."""
 
     version: tuple[int, int]
     signatures: dict[str, list[Typed]] = field(default_factory=dict)
+    # Class -> its bases as written, with the module they were written in.
+    bases: dict[str, tuple[str, list[str]]] = field(default_factory=dict)
+    # Module -> the names it imports or aliases, and where each one lives.
+    imports: dict[str, dict[str, str]] = field(default_factory=dict)
+    # Module -> the modules it takes every name from.
+    stars: dict[str, list[str]] = field(default_factory=dict)
+    module: str = ""
+    package: str = ""
 
-    def read(self, module: str, source: str) -> None:
-        """Record every signature one stub file declares."""
+    def read(self, module: str, source: str, *, package: bool = False) -> None:
+        """Record every signature, base class and import one stub file declares."""
+        self.module = module
+        self.package = module if package else module.rpartition(".")[0]
+        self.imports.setdefault(module, {})
+        self.stars.setdefault(module, [])
         self.block(ast.parse(source).body, module)
 
     def applies(self, test: ast.expr) -> bool | None:
@@ -159,7 +190,7 @@ class Reader:
         return None
 
     def block(self, statements: list[ast.stmt], prefix: str) -> None:
-        """Record the signatures in a run of statements, following the version checks."""
+        """Record what a run of statements declares, following the version checks."""
         for statement in statements:
             if isinstance(statement, ast.If):
                 holds = self.applies(statement.test)
@@ -172,9 +203,31 @@ class Reader:
             elif isinstance(statement, ast.ClassDef):
                 self.klass(statement, f"{prefix}.{statement.name}")
             elif isinstance(statement, ast.AnnAssign) and isinstance(statement.target, ast.Name):
-                annotation = value_type(statement.annotation)
+                annotation = value_type(statement.annotation) or literal_type(statement.value)
                 if annotation:
                     self.signatures.setdefault(f"{prefix}.{statement.target.id}", [Typed(None, annotation)])
+            elif prefix == self.module:
+                self.alias(statement)
+
+    def alias(self, statement: ast.stmt) -> None:
+        """Record a module's imports, and its ``new = old`` names."""
+        names = self.imports[self.module]
+        if isinstance(statement, ast.Import):
+            for name in statement.names:
+                local = name.asname or name.name.partition(".")[0]
+                names.setdefault(local, name.name if name.asname else local)
+        elif isinstance(statement, ast.ImportFrom):
+            parents = self.package.split(".")[: len(self.package.split(".")) - statement.level + 1]
+            source = ".".join([*(parents if statement.level else []), *filter(None, [statement.module])])
+            for name in statement.names:
+                if name.name == "*":
+                    self.stars[self.module].append(source)
+                else:
+                    names.setdefault(name.asname or name.name, f"{source}.{name.name}")
+        elif isinstance(statement, ast.Assign) and dotted(statement.value):
+            for target in statement.targets:
+                if isinstance(target, ast.Name):
+                    names.setdefault(target.id, self.qualified(self.module, dotted(statement.value)))
 
     def function(self, node: ast.FunctionDef | ast.AsyncFunctionDef, name: str) -> None:
         """Record a function, a method, one overload of either, or a property's type."""
@@ -192,11 +245,76 @@ class Reader:
             self.signatures.setdefault(name, [Typed(node.args, node.returns)])
 
     def klass(self, node: ast.ClassDef, name: str) -> None:
-        """Record a class's members, then the class itself as its constructor."""
+        """Record a class's bases and members, then the class itself as its constructor."""
+        self.bases.setdefault(name, (self.module, [base for base in map(dotted, node.bases) if base]))
         self.block(node.body, name)
-        constructors = self.signatures.get(f"{name}.__init__") or self.signatures.get(f"{name}.__new__") or []
+        constructors = self.constructors(name)
         if constructors:
-            self.signatures[name] = [constructor.without_first() for constructor in constructors]
+            self.signatures[name] = constructors
+
+    def constructors(self, name: str) -> list[Typed]:
+        """Return a class's own ``__init__`` or else ``__new__``, as what a call to the class takes."""
+        found = self.signatures.get(f"{name}.__init__") or self.signatures.get(f"{name}.__new__") or []
+        return [constructor.without_first() for constructor in found]
+
+    def qualified(self, module: str, name: str) -> str:
+        """Return the full name of a name as one module wrote it."""
+        first, _, rest = name.partition(".")
+        if f"{module}.{first}" in self.bases or f"{module}.{first}" in self.signatures:
+            return f"{module}.{name}"
+        target = self.imports.get(module, {}).get(first)
+        if target:
+            return f"{target}.{rest}" if rest else target
+        for star in self.stars.get(module, []):
+            found = self.follow(f"{star}.{name}")
+            if found in self.bases or found in self.signatures:
+                return found
+        return f"builtins.{name}"
+
+    def follow(self, name: str, depth: int = 0) -> str:
+        """Return where a name is declared, through the imports that re-export it."""
+        if name in self.signatures or name in self.bases or depth > LONGEST_CHAIN:
+            return name
+        parts = name.split(".")
+        for cut in range(len(parts) - 1, 0, -1):
+            module, rest = ".".join(parts[:cut]), parts[cut:]
+            if module in self.imports:
+                target = self.imports[module].get(rest[0])
+                if target and target != f"{module}.{rest[0]}":
+                    return self.follow(".".join([target, *rest[1:]]), depth + 1)
+                for star in self.stars[module]:
+                    found = self.follow(".".join([star, *rest]), depth + 1)
+                    if found in self.signatures or found in self.bases:
+                        return found
+                break
+        return name
+
+    def ancestors(self, name: str) -> list[str]:
+        """Return a class's base classes, nearest first, without the class itself."""
+        found: list[str] = []
+        waiting = [name]
+        while waiting:
+            module, bases = self.bases.get(waiting.pop(0), ("", []))
+            for base in bases:
+                resolved = self.follow(self.qualified(module, base))
+                if resolved not in found and resolved != name:
+                    found.append(resolved)
+                    waiting.append(resolved)
+        return found
+
+    def find(self, name: str) -> list[Typed]:
+        """Return a name's signatures: its own, the ones it re-exports, or the ones it inherits."""
+        declared = self.follow(name)
+        if self.signatures.get(declared):
+            return self.signatures[declared]
+        if declared in self.bases:
+            # A class with no constructor of its own takes its nearest base's. Every class ends at object's.
+            inherited = (self.constructors(base) for base in self.ancestors(declared) if base != "builtins.object")
+            return next(filter(None, inherited), [])
+        owner, _, member = name.rpartition(".")
+        owner = self.follow(owner)
+        members = (self.signatures.get(f"{base}.{member}", []) for base in self.ancestors(owner))
+        return next(filter(None, members), [])
 
 
 @dataclass
@@ -222,23 +340,24 @@ class Typeshed:
         with tarfile.open(fileobj=io.BytesIO(self.archive)) as archive:
             return archive.pax_headers.get("comment")
 
-    def stubs(self) -> dict[str, str]:
-        """Return module name -> stub source for the standard library."""
-        stubs: dict[str, str] = {}
+    def stubs(self) -> Iterator[tuple[str, str, bool]]:
+        """Yield each standard library stub: its module, its source and whether it is a package."""
+        found: dict[str, tuple[str, bool]] = {}
         with tarfile.open(fileobj=io.BytesIO(self.archive)) as archive:
             for member in archive:
                 _, _, path = member.name.partition("/stdlib/")
                 extracted = archive.extractfile(member) if path.endswith(".pyi") else None
                 if extracted:
                     parts = Path(path).with_suffix("").parts
-                    module = ".".join(parts[:-1] if parts[-1] == "__init__" else parts)
-                    stubs[module] = extracted.read().decode()
-        return dict(sorted(stubs.items()))
+                    package = parts[-1] == "__init__"
+                    found[".".join(parts[:-1] if package else parts)] = (extracted.read().decode(), package)
+        for module, (source, package) in sorted(found.items()):
+            yield module, source, package
 
-    def signatures(self, version: str) -> dict[str, list[Typed]]:
-        """Return name -> typed signatures, as the stubs apply to one Python version."""
+    def reader(self, version: str) -> Reader:
+        """Return the stubs read as they apply to one Python version."""
         major, minor = version.split(".")
         reader = Reader((int(major), int(minor)))
-        for module, source in self.stubs().items():
-            reader.read(module, source)
-        return reader.signatures
+        for module, source, package in self.stubs():
+            reader.read(module, source, package=package)
+        return reader
