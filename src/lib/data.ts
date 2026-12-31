@@ -88,3 +88,53 @@ export const percent = (part: number, whole: number) =>
   whole ? Math.round((1000 * part) / whole) / 10 : 0;
 
 export const count = (value: number) => value.toLocaleString("en-US");
+
+/** The order kinds are listed in, in an index and in the entries under it. */
+export const GROUPS = [
+  { title: "Classes", kinds: ["class"] },
+  { title: "Exceptions", kinds: ["exception"] },
+  { title: "Functions", kinds: ["function"] },
+  { title: "Properties", kinds: ["property", "descriptor"] },
+  { title: "Methods", kinds: ["method"] },
+  { title: "Data", kinds: ["data"] },
+];
+
+const byName = (first: Entity, second: Entity) => {
+  const [left, right] = [first.name.toLowerCase(), second.name.toLowerCase()];
+  if (left !== right) return left < right ? -1 : 1;
+  return first.name < second.name ? -1 : first.name > second.name ? 1 : 0;
+};
+
+const grouped = (members: Entity[]) =>
+  GROUPS.map(({ title, kinds }) => ({
+    title,
+    members: members
+      .filter((member) => kinds.includes(member.kind))
+      .sort(byName),
+  })).filter((group) => group.members.length > 0);
+
+/**
+ * Put a submodule's members in the one order every page uses: by kind in the order of
+ * GROUPS, then by name, with each class followed at once by its own members in that
+ * same order. Returns the top-level groups, for the index, and the full order.
+ */
+export const arrange = (members: Entity[]) => {
+  const names = new Set(members.map((member) => member.name));
+  const parent = (member: Entity) =>
+    member.name.slice(0, member.name.lastIndexOf("."));
+  const children = Map.groupBy(
+    members.filter((member) => names.has(parent(member))),
+    parent,
+  );
+  const top = grouped(members.filter((member) => !names.has(parent(member))));
+  const under = (member: Entity): Entity[] => [
+    member,
+    ...grouped(children.get(member.name) ?? []).flatMap((group) =>
+      group.members.flatMap(under),
+    ),
+  ];
+  return {
+    index: top,
+    ordered: top.flatMap((group) => group.members.flatMap(under)),
+  };
+};
