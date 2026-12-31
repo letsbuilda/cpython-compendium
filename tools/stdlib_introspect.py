@@ -26,6 +26,7 @@ import json
 import os
 import pkgutil
 import platform
+import re
 import sys
 import warnings
 from collections import Counter
@@ -52,6 +53,8 @@ TEST_PARTS = {"test", "tests"}
 TOP_MODULES = 12
 FAILED_PREVIEW = 18
 DOC_FIRSTLINE_LIMIT = 100
+MEMORY_ADDRESS = re.compile(r" at 0x[0-9A-Fa-f]+")
+PREFIX_PLACEHOLDER = "<prefix>"
 
 
 def is_dunder(name: str) -> bool:
@@ -110,9 +113,15 @@ def _emit(name: str, include_private: bool, seen: set[str]) -> Iterator[tuple[st
     if module is not None and hasattr(module, "__path__"):
         try:
             with _silenced():
-                submodules = [info.name for info in pkgutil.iter_modules(module.__path__, name + ".")]
+                submodules = {info.name for info in pkgutil.iter_modules(module.__path__, name + ".")}
         except Exception:
-            submodules = []
+            submodules = set()
+        # collections.abc has no file since 3.13: it is only registered in sys.modules.
+        submodules |= {
+            registered
+            for registered, value in list(sys.modules.items())
+            if registered.startswith(name + ".") and "." not in registered[len(name) + 1 :] and inspect.ismodule(value)
+        }
         for submodule in sorted(submodules):
             submodule_short = submodule.rpartition(".")[-1]
             # __main__ submodules are `python -m pkg` entry points, not API surface, and
@@ -129,7 +138,8 @@ def _emit(name: str, include_private: bool, seen: set[str]) -> Iterator[tuple[st
 
 SEEN: dict[int, str] = {}  # id(obj) -> canonical qualname (first sighting)
 RECORDS: dict[str, Record] = {}
-PendingName: TypeAlias = tuple[str, str, str, str, bool]  # (qualname, module, parent, short_name, in_class)
+# Fields: qualname, module, parent, short_name, in_class, exported.
+PendingName: TypeAlias = tuple[str, str, str, str, bool, bool]
 # id(obj) -> (entity, [names seen before any canonical record]). Attached as aliases once a
 # canonical record exists; entities whose defining module is never walked (private C modules
 # like _functools) are promoted to canonical records by flush_pending() after the walk.
@@ -151,13 +161,56 @@ def kind_of(entity: object, in_class: bool) -> str:
     return "data"
 
 
+class StableDefault:
+    """Stand-in for a parameter default whose own repr differs between runs."""
+
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        """Return the stand-in text."""
+        return self.text
+
+
+def _install_prefixes() -> list[str]:
+    locations = {sys.prefix, sys.base_prefix, sys.exec_prefix, sys.base_exec_prefix}
+    locations |= {os.path.realpath(location) for location in locations}
+    # A path shows up raw, or repr-escaped inside a quoted default (Windows backslashes).
+    spellings = locations | {repr(location)[1:-1] for location in locations}
+    return sorted(spellings, key=lambda spelling: (-len(spelling), spelling))
+
+
+INSTALL_PREFIXES = _install_prefixes()
+
+
+def stable_text(text: str) -> str:
+    """Strip what differs between runs of the same build: memory addresses and the install location."""
+    text = MEMORY_ADDRESS.sub("", text)
+    for prefix in INSTALL_PREFIXES:
+        text = text.replace(prefix, PREFIX_PLACEHOLDER)
+    return text
+
+
+def stable_signature(signature: inspect.Signature) -> str:
+    """Render a signature so the same build always yields the same text."""
+    parameters = []
+    for parameter in signature.parameters.values():
+        default = parameter.default
+        if default is os.environ:
+            parameter = parameter.replace(default=StableDefault("os.environ"))  # noqa: PLW2901
+        elif isinstance(default, str) and default == sys.executable:
+            parameter = parameter.replace(default=StableDefault("sys.executable"))  # noqa: PLW2901
+        parameters.append(parameter)
+    return stable_text(str(signature.replace(parameters=parameters)))
+
+
 def get_signature(entity: object) -> tuple[str | None, str]:
     """Return (signature_text, source) where source is ``inspect``/``text_signature``/``none``."""
     if callable(entity):
         # Exception, not just ValueError/TypeError: signature() evaluates __text_signature__
         # defaults, which can raise anything (select.epoll.register -> AttributeError).
         with contextlib.suppress(Exception):
-            return str(inspect.signature(entity)), "inspect"
+            return stable_signature(inspect.signature(entity)), "inspect"
     text_signature = getattr(entity, "__text_signature__", None)
     return (text_signature, "text_signature") if text_signature else (None, "none")
 
@@ -189,13 +242,33 @@ def attach(canonical: str, alias: str) -> None:
         existing["aliases"].append(alias)
 
 
-def note_alias(entity: object, qualname: str, module: str, parent: str, short_name: str, in_class: bool) -> None:
+def note_alias(
+    entity: object,
+    qualname: str,
+    module: str,
+    parent: str,
+    short_name: str,
+    in_class: bool,
+    exported: bool,
+) -> None:
     """Remember a non-canonical name: attached as an alias now or later, or promoted at flush time."""
     object_id = id(entity)
     if object_id in SEEN:
         attach(SEEN[object_id], qualname)
     else:
-        PENDING.setdefault(object_id, (entity, []))[1].append((qualname, module, parent, short_name, in_class))
+        PENDING.setdefault(object_id, (entity, []))[1].append(
+            (qualname, module, parent, short_name, in_class, exported)
+        )
+
+
+def canonical_rank(entity: object, pending_name: PendingName) -> tuple[bool, bool, bool, int, str]:
+    """Sort key picking which re-exported name becomes canonical; the lowest wins."""
+    qualname, module, _, _, in_class, exported = pending_name
+    owner = getattr(entity, "__module__", None)
+    owner = owner if isinstance(owner, str) else ""
+    # The public face of a private implementation module: _operator -> operator, _io -> io.
+    owned = module in {owner, owner.lstrip("_")}
+    return (not owned, not exported, in_class, qualname.count("."), qualname)
 
 
 def record(qualname: str, kind: str, module: str, parent: str | None, entity: object, short_name: str) -> None:
@@ -265,7 +338,7 @@ def process(
             ):
                 # A reference to something defined elsewhere (HTTPConnection.response_class
                 # -> HTTPResponse): alias it rather than let it steal canonical identity.
-                note_alias(child, f"{qualname}.{child_name}", module_name, qualname, child_name, True)
+                note_alias(child, f"{qualname}.{child_name}", module_name, qualname, child_name, True, False)
                 continue
             process(
                 child,
@@ -283,6 +356,8 @@ def walk_module(module: ModuleType, include_dunders: bool, include_private: bool
     """Record every own, non-imported member of a module; return the members that failed."""
     module_name = module.__name__
     failures: list[str] = []
+    declared = vars(module).get("__all__")
+    exports = {name for name in declared if isinstance(name, str)} if isinstance(declared, (list, tuple)) else set()
     # vars() (not dir()+getattr) so we don't trigger lazy __getattr__ / property side effects.
     for name, value in sorted(vars(module).items()):
         if (is_dunder(name) and not include_dunders) or (is_private(name) and not include_private):
@@ -294,7 +369,7 @@ def walk_module(module: ModuleType, include_dunders: bool, include_private: bool
             # Identity-based aliasing is meaningless for value types (data), so a re-exported
             # value is recorded under the re-exporting module instead of note_alias'd.
             if owner is not None and owner != module_name and kind_of(value, False) != "data":
-                note_alias(value, f"{module_name}.{name}", module_name, module_name, name, False)
+                note_alias(value, f"{module_name}.{name}", module_name, module_name, name, False, name in exports)
                 continue
             process(
                 value,
@@ -318,7 +393,8 @@ def flush_pending(include_dunders: bool, include_private: bool) -> None:
     # belt-and-braces so the loop always shrinks even if process() takes an unexpected path.
     while PENDING:
         object_id, (entity, names) = next(iter(PENDING.items()))
-        qualname, module_name, parent, short_name, in_class = names[0]
+        chosen = min(names, key=lambda pending_name: canonical_rank(entity, pending_name))
+        qualname, module_name, parent, short_name, in_class, _ = chosen
         process(entity, qualname, parent, module_name, short_name, in_class, include_dunders, include_private)
         PENDING.pop(object_id, None)
 
@@ -360,6 +436,8 @@ def main() -> None:
     flush_pending(args.include_dunders, args.include_private)
 
     records = sorted(RECORDS.values(), key=lambda entry: entry["qualname"])
+    for entry in records:
+        entry["aliases"].sort()
     # Default encoding is cp1252 on Windows (crashes on non-ASCII docstrings) and text
     # mode there translates \n -> \r\n; pin UTF-8 + LF so every cell emits identical bytes.
     with Path(args.output).open("w", encoding="utf-8", newline="\n") as out_file:
