@@ -136,6 +136,18 @@ class Data:
                     departed.setdefault(docs_name(name), record)
         return departed
 
+    def last_docs_url(self, name: str, gone: Record) -> str:
+        """Return the docs address of a removed name in the last version that documented it.
+
+        The target's page only says the name was removed; the page before the removal is the real one.
+        """
+        versions = list(self.coverage.versions)
+        before = versions[: versions.index(gone["removed_in"])] if gone["removed_in"] in versions else []
+        for version in reversed(before):
+            if name in self.coverage.versions[version].documented:
+                return self.coverage.versions[version].docs_url(name)
+        return self.target.docs_url(name)
+
     @cached_property
     def docs_only(self) -> tuple[list[Removed], dict[str, list[str]]]:
         """Split the docs-only names into the removed ones and the rest, by reason."""
@@ -155,7 +167,9 @@ class Data:
                     peps = sorted(set(PEP_LINK.findall(page)))
                     if found := NOTICE_LINK.search(page):
                         notice = urljoin(address, html.unescape(found[1]))
-                removed.append(Removed(name, is_module, gone["removed_in"], address, peps, notice))
+                removed.append(
+                    Removed(name, is_module, gone["removed_in"], self.last_docs_url(name, gone), peps, notice)
+                )
             elif parts[0] in SKIPPED_MODULES | TEST_PACKAGES:
                 reasons["skipped"].append(name)
             elif is_dunder(parts[-1]):

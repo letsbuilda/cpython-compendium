@@ -63,11 +63,11 @@ def test_data_files_set_removed_names_apart(tmp_path: Path) -> None:
     assert symbols["os.path.join"]["page"] == "os"
     assert symbols["json.<odd>"]["documented_as"] is None
     removed = {entry["name"]: entry for entry in json.loads((built / "removed.json").read_text())}
-    assert removed["imp"] | {"docs_url": ""} == {
+    assert removed["imp"] == {
         "name": "imp",
         "is_module": True,
         "removed_in": "3.14",
-        "docs_url": "",
+        "docs_url": "https://docs.python.org/3.13/library/imp.html#module-imp",
         "peps": ["0594"],
         "notice": "https://docs.python.org/3.14/whatsnew/3.13.html#gone",
     }
