@@ -5,3 +5,6 @@ __pycache__/
 # Introspection run outputs
 *.json
 *.jsonl
+
+# Built site
+/site/

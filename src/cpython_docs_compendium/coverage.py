@@ -20,9 +20,10 @@ lazy import niquests
 
 from .common import Record, append_summary, format_version, parse_version, read_records, write_records
 
-INVENTORY_URL = "https://docs.python.org/{version}/objects.inv"
+DOCS_URL = "https://docs.python.org/{version}/"
+INVENTORY_URL = DOCS_URL + "objects.inv"
 INVENTORY_HEADER_LINES = 4
-INVENTORY_ENTRY = re.compile(r"(?P<name>.+?)\s+(?P<domain>[^\s:]+):\S+\s+-?\d+\s+\S+\s+.+")
+INVENTORY_ENTRY = re.compile(r"(?P<name>.+?)\s+(?P<domain>[^\s:]+):\S+\s+-?\d+\s+(?P<location>\S+)\s+.+")
 NOT_FOUND = 404
 TOP_MODULES = 15
 
@@ -72,11 +73,16 @@ def percent(part: int, whole: int) -> float:
     return round(100 * part / whole, 1) if whole else 0.0
 
 
-def python_names(inventory: bytes) -> set[str]:
-    """Return the names in the ``py`` domain of a Sphinx ``objects.inv``."""
+def python_names(inventory: bytes) -> dict[str, str]:
+    """Return name -> page location for the ``py`` domain of a Sphinx ``objects.inv``."""
     compressed = inventory.split(b"\n", INVENTORY_HEADER_LINES)[INVENTORY_HEADER_LINES]
     entries = (INVENTORY_ENTRY.fullmatch(line) for line in zlib.decompress(compressed).decode().splitlines())
-    return {entry["name"] for entry in entries if entry and entry["domain"] == "py"}
+    # A location ending in $ ends in the name itself.
+    return {
+        entry["name"]: entry["location"].removesuffix("$") + entry["name"] * entry["location"].endswith("$")
+        for entry in entries
+        if entry and entry["domain"] == "py"
+    }
 
 
 @dataclass
@@ -91,7 +97,7 @@ class Inventories:
         retries = niquests.RetryConfiguration(total=4, backoff_factor=1, status_forcelist=[429, 500, 502, 503, 504])
         return niquests.Session(retries=retries, timeout=30)
 
-    def names(self, version: str) -> tuple[set[str], bool]:
+    def names(self, version: str) -> tuple[dict[str, str], bool]:
         """Return (documented names, whether the in-development docs stood in) for one version."""
         local = self.directory / f"{version}.inv" if self.directory else None
         if local and local.exists():
@@ -110,10 +116,11 @@ class VersionCoverage:
 
     version: str
     surface: dict[str, Record]
-    documented: set[str]
+    documented: dict[str, str]
     used_dev_fallback: bool
     aliases: dict[str, list[str]]
-    covered: set[str] = field(default_factory=set)
+    # Surface name -> the name the docs list it under.
+    covered: dict[str, str] = field(default_factory=dict)
     docs_only: set[str] = field(default_factory=set)
 
     def __post_init__(self) -> None:
@@ -122,14 +129,20 @@ class VersionCoverage:
         for name, record in self.surface.items():
             names = docs_names(record["qualname"], self.aliases) | {name}
             known |= names
-            if names & self.documented:
-                self.covered.add(name)
-        self.docs_only = self.documented - known
+            listed = names & self.documented.keys()
+            if listed:
+                self.covered[name] = name if name in listed else min(listed)
+        self.docs_only = self.documented.keys() - known
+
+    def docs_url(self, documented_name: str) -> str:
+        """Return the docs.python.org address of a documented name."""
+        version = "dev" if self.used_dev_fallback else self.version
+        return DOCS_URL.format(version=version) + self.documented[documented_name]
 
     @property
     def missing(self) -> set[str]:
         """Return the surface names the docs do not list."""
-        return set(self.surface) - self.covered
+        return self.surface.keys() - self.covered.keys()
 
     def by_module(self) -> dict[str, Record]:
         """Return surface, covered and coverage percentage per module."""
@@ -214,10 +227,22 @@ class Coverage:
                 aliases,
             )
 
-    def latest_stable(self) -> str:
-        """Return the second-highest version, the highest being in development."""
+    def target(self, requested: str | None) -> VersionCoverage:
+        """Return the requested version, or the second-highest, the highest being in development."""
+        if not self.versions:
+            sys.exit("the union has no versions, so there is nothing to diff")
         versions = list(self.versions)
-        return (versions[:-1] or versions)[-1]
+        version = format_version(parse_version(requested)) if requested else (versions[:-1] or versions)[-1]
+        if version not in self.versions:
+            sys.exit(f"--target-version {version} is not in the union, which has {', '.join(versions)}")
+        return self.versions[version]
+
+    def write_summary(self, path: Path, target: VersionCoverage) -> None:
+        """Write every version's counts as JSON."""
+        summaries = {version: entry.summary() for version, entry in self.versions.items()}
+        with path.open("w", newline="\n") as output_file:
+            json.dump({"target_version": target.version, "versions": summaries}, output_file, indent=2)
+            output_file.write("\n")
 
     def markdown(self, target: VersionCoverage) -> list[str]:
         """Render the report."""
@@ -294,19 +319,10 @@ def configure(parser: argparse.ArgumentParser) -> None:
 def run(options: argparse.Namespace) -> None:
     """Diff the union against the docs and write the coverage and gap files."""
     coverage = Coverage(list(read_records(options.union)), Inventories(options.inventory_dir))
-    if not coverage.versions:
-        sys.exit("the union has no versions, so there is nothing to diff")
-    target_version = (
-        format_version(parse_version(options.target_version)) if options.target_version else coverage.latest_stable()
-    )
-    if target_version not in coverage.versions:
-        sys.exit(f"--target-version {target_version} is not in the union, which has {', '.join(coverage.versions)}")
-    target = coverage.versions[target_version]
+    target = coverage.target(options.target_version)
+    target_version = target.version
 
-    summaries = {version: entry.summary() for version, entry in coverage.versions.items()}
-    with options.output.open("w", newline="\n") as output_file:
-        json.dump({"target_version": target_version, "versions": summaries}, output_file, indent=2)
-        output_file.write("\n")
+    coverage.write_summary(options.output, target)
     gap_path = options.gap_out or Path(f"official_docs_gap_{target_version}.jsonl")
     write_records(gap_path, target.gap())
     append_summary(options.md_summary, coverage.markdown(target))

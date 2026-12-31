@@ -11,10 +11,13 @@ Every night a GitHub Actions matrix asks each supported Python, on Linux, macOS 
 | Introspect | `python src/cpython_docs_compendium/introspect.py` | the running interpreter | `stdlib_api.jsonl`, one record per module, class, function, method and value |
 | Union | `compendium union CELLS_DIR` | one dump per OS and version, named `stdlib_api_<os>_py<version>.jsonl` | `stdlib_api_union.jsonl`, one record per name with the cells it was seen in |
 | Coverage | `compendium coverage stdlib_api_union.jsonl` | the union and each version's `objects.inv` | `official_docs_coverage_by_version.json` and `official_docs_gap_<version>.jsonl` |
+| Site | `compendium site stdlib_api_union.jsonl` | the union and each version's `objects.inv` | `site/`, a static site with a page per top-level module |
 
 The introspection step is a single file that uses only the standard library, because it runs on every interpreter in the matrix. The other steps need the Python in `pyproject.toml`.
 
-Each step also appends a Markdown report to `$GITHUB_STEP_SUMMARY`, or to `--md-summary PATH`.
+The nightly run publishes the site to [letsbuilda.github.io/cpython-docs-compendium](https://letsbuilda.github.io/cpython-docs-compendium/).
+
+The introspect, union and coverage steps each append a Markdown report to `$GITHUB_STEP_SUMMARY`, or to `--md-summary PATH`.
 
 ## Run it
 
@@ -23,7 +26,10 @@ uv sync
 uv run python src/cpython_docs_compendium/introspect.py -o cells/stdlib_api_linux_py3.15.jsonl
 uv run compendium union cells
 uv run compendium coverage stdlib_api_union.jsonl
+uv run compendium site stdlib_api_union.jsonl
 ```
+
+Open `site/index.html` to browse the result.
 
 To cover more than one version, run the first command under each interpreter, for example with `uv run --no-project --python 3.13 src/cpython_docs_compendium/introspect.py`, changing the file name to match.
 

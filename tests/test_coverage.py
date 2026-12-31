@@ -33,7 +33,7 @@ def record(qualname: str, kind: str = "function", aliases: tuple[str, ...] = ())
 def test_inventory_keeps_only_the_python_domain() -> None:
     names = python_names(inventory("os.fork py:function", "bltin-types std:label", "os.path py:module"))
 
-    assert names == {"os.fork", "os.path"}
+    assert names == {"os.fork": "library/page.html#os.fork", "os.path": "library/page.html#os.path"}
 
 
 def test_member_of_an_aliased_class_gets_the_alias_name() -> None:
