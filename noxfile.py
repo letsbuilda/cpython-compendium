@@ -6,7 +6,7 @@ from pathlib import Path
 import nox
 
 nox.options.default_venv_backend = "none"
-nox.options.sessions = ["lints"]
+nox.options.sessions = ["lints", "tests"]
 
 
 CLEANABLE_TARGETS = [
@@ -25,8 +25,14 @@ def lints(session: nox.Session) -> None:
     session.run("prek", "run", "--all-files")
     session.run("ruff", "format", ".")
     session.run("ruff", "check", "--fix", ".")
-    session.run("mypy", "--strict", "tools/", "noxfile.py")
+    session.run("mypy", "--strict", "src", "noxfile.py")
     session.run("ty", "check", ".")
+
+
+@nox.session
+def tests(session: nox.Session) -> None:
+    """Run tests."""
+    session.run("pytest")
 
 
 @nox.session

@@ -1,19 +1,29 @@
+[build-system]
+requires = ["flit_core>=3.12"]
+build-backend = "flit_core.buildapi"
+
 [project]
 name = "cpython-docs-compendium"
-version = "2026.06.20"
+version = "2026.12.30"
+description = "What the standard library exposes, set against what docs.python.org documents."
+readme = "README.md"
 authors = [
     { name = "Bradley Reynolds", email = "bradley.reynolds@tailstory.dev" },
 ]
-requires-python = ">=3.14"
+requires-python = ">=3.15"
 dependencies = [
-    "sphobjinv>=2.4",
+    "niquests>=3.15",
 ]
+
+[project.scripts]
+compendium = "cpython_docs_compendium.cli:main"
 
 [dependency-groups]
 dev = [
     # DX
     "nox>=2026.10.20",
     "prek>=0.5.11",
+    "pytest>=9.0",
     # Linters
     "ruff>=0.17.6",
     "mypy>=2.4.1",
@@ -45,18 +55,19 @@ ignore = [
 ]
 
 [tool.ruff.lint.per-file-ignores]
-"tools/*.py" = [
-    "T201",     # CLI tools: the printed report is the deliverable
-    "FBT",      # internal recursion helpers; keyword-only bools add churn, not safety
-    "PLR0913",  # record/report builders take one parameter per output column by design
-    "PLR0917",  # same builders, positional by design
+"src/**/*.py" = [
+    "T201",  # the printed report is the deliverable
 ]
-# stdlib_introspect runs across the whole introspect matrix (older interpreters
-# included), so it keeps back-compatible idioms: TypeAlias over the newer `type`
-# statement (UP040). It also imports arbitrary modules, where a broad except is
-# intentional (BLE001).
-"tools/stdlib_introspect.py" = ["BLE001", "UP040"]
-"tools/coverage_diff.py" = ["S310"]  # fetches a fixed https://docs.python.org inventory URL
+"tests/*.py" = [
+    "S101",    # pytest asserts
+    "D103",    # the test name says what it checks
+    "INP001",  # tests are not a package
+    "PLR2004", # expected values are literal
+]
+
+[tool.ruff.per-file-target-version]
+# Runs on every interpreter in the introspection matrix.
+"src/cpython_docs_compendium/introspect.py" = "py310"
 
 [tool.ruff.lint.pydocstyle]
 convention = "numpy"
@@ -67,9 +78,9 @@ num_workers = 4
 native_parser = true # required by num_workers
 cache_dir = ".cache/mypy"
 
-[[tool.mypy.overrides]]
-module = ["sphobjinv.*"]
-ignore_missing_imports = true  # sphobjinv ships no py.typed marker
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+cache_dir = ".cache/pytest"
 
 # Still need to tell Mypy to ignore these
 [tool.ty.rules]
