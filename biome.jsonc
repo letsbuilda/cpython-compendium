@@ -6,7 +6,16 @@
     "useIgnoreFile": true
   },
   "files": {
-    "ignoreUnknown": false
+    "ignoreUnknown": false,
+    // The site's files only; the Python tooling formats the rest.
+    "includes": [
+      "src/**",
+      "worker/**",
+      "scripts/**",
+      "*.mjs",
+      "*.json",
+      "*.jsonc"
+    ]
   },
   "formatter": {
     "enabled": true,

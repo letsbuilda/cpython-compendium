@@ -22,10 +22,8 @@ export default {
     if (object === null) return new Response("Not found", { status: 404 });
     const headers = new Headers();
     object.writeHttpMetadata(headers);
-    if (!headers.has("content-type")) {
-      const type = TYPES[key.split(".").at(-1) ?? ""];
-      if (type) headers.set("content-type", type);
-    }
+    const type = TYPES[key.split(".").at(-1) ?? ""];
+    if (type) headers.set("content-type", type);
     headers.set("etag", object.httpEtag);
     headers.set("access-control-allow-origin", "*");
     headers.set("cache-control", "public, max-age=300");

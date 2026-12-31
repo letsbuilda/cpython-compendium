@@ -9,8 +9,8 @@
   "scripts": {
     "data": "node scripts/fetch-data.mjs",
     "dev": "astro dev",
-    "build": "npm run data && astro build",
-    "preview": "npm run build && wrangler dev",
+    "build": "astro build",
+    "preview": "astro build && wrangler dev",
     "lint": "biome check .",
     "typecheck": "astro check && tsc --project worker",
     "check": "npm run lint && npm run typecheck && npm run build"

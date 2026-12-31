@@ -50,7 +50,7 @@ export interface DocsOnlyName {
   docs_url: string;
 }
 
-const read = (name: string) => readFileSync(join(".data", name), "utf8");
+const read = (name: string) => readFileSync(join("data", name), "utf8");
 
 export const manifest: Manifest = JSON.parse(read("manifest.json"));
 export const removed: Removed[] = JSON.parse(read("removed.json"));

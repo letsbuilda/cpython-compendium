@@ -17,9 +17,6 @@ jobs:
   site:
     runs-on: ubuntu-latest
     timeout-minutes: 10
-    defaults:
-      run:
-        working-directory: site
 
     steps:
       - name: Checkout repository
@@ -35,9 +32,8 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version-file: site/.nvmrc
+          node-version-file: .nvmrc
           cache: npm
-          cache-dependency-path: site/package-lock.json
 
       - name: Install dependencies
         run: npm ci
@@ -50,7 +46,6 @@ jobs:
 
       # A small real data set: this interpreter's own standard library.
       - name: Write data files to build from
-        working-directory: .
         run: |
           mkdir cells
           version=$(uv run --locked --no-dev python -c 'import sys; print("%d.%d" % sys.version_info[:2])')
@@ -59,6 +54,4 @@ jobs:
           uv run --no-sync compendium data stdlib_api_union.jsonl --cells cells --target-version "$version"
 
       - name: Build
-        env:
-          COMPENDIUM_DATA: ../data
         run: npm run build

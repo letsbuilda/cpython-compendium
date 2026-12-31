@@ -2,8 +2,18 @@
 __pycache__/
 *.py[cod]
 
-# Introspection run outputs
-/*.json
-/*.jsonl
+# Introspection run outputs, and the data files the site builds from
+/stdlib_api*.jsonl
+/official_docs_*
 /cells/
 /data/
+
+# Site build
+dist/
+.astro/
+.wrangler/
+node_modules/
+npm-debug.log*
+.env
+.env.*
+.dev.vars*

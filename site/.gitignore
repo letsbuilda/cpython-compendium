@@ -1,9 +1,0 @@
-dist/
-.astro/
-.wrangler/
-.data/
-node_modules/
-npm-debug.log*
-.env
-.env.*
-.dev.vars*
