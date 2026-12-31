@@ -1,5 +1,12 @@
 const root = document.body.dataset.root;
 
+const theme = document.getElementById("theme");
+theme.value = document.documentElement.dataset.theme;
+theme.addEventListener("change", () => {
+  document.documentElement.dataset.theme = theme.value;
+  localStorage.setItem("theme", theme.value);
+});
+
 const search = document.getElementById("search");
 const results = document.getElementById("results");
 let names;
