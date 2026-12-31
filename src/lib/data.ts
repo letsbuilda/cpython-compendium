@@ -37,6 +37,7 @@ export interface Manifest {
   floor: string;
   families: string[];
   run_url: string | null;
+  typeshed: string | null;
   files: DataFile[];
 }
 
@@ -60,6 +61,24 @@ export const versions: Record<string, VersionSummary> = coverageFile.versions;
 export const symbols = (await getCollection("symbols"))
   .map((entry) => entry.data as Entity & { order: number })
   .sort((first, second) => first.order - second.order);
+
+export interface Typed {
+  name: string;
+  signatures: string[];
+  short: string;
+}
+
+/** The typed signatures typeshed has, by name. They are shown in place of our own. */
+export const typed = new Map(
+  (await getCollection("signatures")).map((entry) => [
+    entry.id,
+    entry.data as Typed,
+  ]),
+);
+
+/** What follows a name in an index: parameter names, and the return type if there is one. */
+export const shortSignature = (symbol: Entity) =>
+  typed.get(symbol.name)?.short ?? symbol.signature;
 
 export const pages = Map.groupBy(symbols, (symbol) => symbol.page);
 export const removedModules = removed.filter(

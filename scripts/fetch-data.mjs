@@ -12,15 +12,27 @@ const FILES = [
   "coverage.json",
 ];
 
+// Files a bucket may not hold yet. The site is built without them.
+const OPTIONAL = ["signatures.jsonl"];
+
+const get = (name, stderr) =>
+  execFileSync(
+    "npx",
+    ["cf", "r2", "objects", "get", name, "--bucket-name", BUCKET, "--text"],
+    { maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", stderr] },
+  );
+
 const started = performance.now();
 mkdirSync("data", { recursive: true });
 for (const name of FILES) {
-  const body = execFileSync(
-    "npx",
-    ["cf", "r2", "objects", "get", name, "--bucket-name", BUCKET, "--text"],
-    { maxBuffer: 256 * 1024 * 1024, stdio: ["ignore", "pipe", "inherit"] },
-  );
-  writeFileSync(join("data", name), body);
+  writeFileSync(join("data", name), get(name, "inherit"));
+}
+for (const name of OPTIONAL) {
+  try {
+    writeFileSync(join("data", name), get(name, "ignore"));
+  } catch {
+    console.log(`${name} is not in the bucket yet`);
+  }
 }
 const seconds = ((performance.now() - started) / 1000).toFixed(1);
 console.log(

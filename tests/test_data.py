@@ -1,7 +1,9 @@
 """Tests for the data files."""
 
 import argparse
+import io
 import json
+import tarfile
 import zlib
 from pathlib import Path
 
@@ -44,6 +46,14 @@ def test_data_files_set_removed_names_apart(tmp_path: Path) -> None:
         '<a href="https://peps.python.org/pep-0594/">PEP 594</a><a href="../whatsnew/3.13.html#gone">notice</a>'
     )
 
+    stub = b"import sys\ndef fork() -> int: ...\nif sys.version_info >= (3, 99):\n    def later() -> None: ...\n"
+    with tarfile.open(
+        tmp_path / "typeshed.tar.gz", "w:gz", format=tarfile.PAX_FORMAT, pax_headers={"comment": "abc123"}
+    ) as archive:
+        member = tarfile.TarInfo("typeshed-main/stdlib/os/__init__.pyi")
+        member.size = len(stub)
+        archive.addfile(member, io.BytesIO(stub))
+
     data.run(
         argparse.Namespace(
             union=union_path,
@@ -51,6 +61,7 @@ def test_data_files_set_removed_names_apart(tmp_path: Path) -> None:
             target_version=None,
             output=tmp_path / "data",
             inventory_dir=tmp_path,
+            typeshed_dir=tmp_path,
             run_url=None,
         ),
     )
@@ -62,6 +73,9 @@ def test_data_files_set_removed_names_apart(tmp_path: Path) -> None:
     assert "    pid = os.fork()" in symbols["os.fork"]["doc"]
     assert symbols["os.path.join"]["page"] == "os"
     assert symbols["json.<odd>"]["documented_as"] is None
+    typed = [json.loads(line) for line in (built / "signatures.jsonl").read_text().splitlines()]
+    assert typed == [{"name": "os.fork", "signatures": ["() -> int"], "short": "() -> int"}]
+    assert json.loads((built / "manifest.json").read_text())["typeshed"] == "abc123"
     removed = {entry["name"]: entry for entry in json.loads((built / "removed.json").read_text())}
     assert removed["imp"] == {
         "name": "imp",

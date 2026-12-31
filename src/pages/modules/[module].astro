@@ -11,6 +11,7 @@ import {
   KINDS,
   pages,
   shortName,
+  shortSignature,
 } from "../../lib/data";
 
 export const getStaticPaths = () =>
@@ -131,7 +132,7 @@ const Guide = guide ? (await render(guide)).Content : undefined;
                         <a href={`#${member.name}`}>
                           <code>{shortName(member)}</code>
                         </a>
-                        <span class="signature">{member.signature}</span>
+                        <span class="signature">{shortSignature(member)}</span>
                       </th>
                       <td>{firstLine(member)}</td>
                     </tr>

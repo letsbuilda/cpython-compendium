@@ -17,6 +17,19 @@ const FORMATS: Record<string, string> = { json: "JSON", jsonl: "JSON lines" };
     Every list this site is built from, as a file. They are rewritten each
     night for Python {manifest.version}.
   </p>
+  {
+    manifest.typeshed && (
+      <p class="lede">
+        The types on signatures are from{" "}
+        <a
+          href={`https://github.com/python/typeshed/tree/${manifest.typeshed}/stdlib`}
+        >
+          typeshed
+        </a>
+        .
+      </p>
+    )
+  }
   <section>
     <table class="plain">
       <thead><tr><th>File</th><th>Size</th><th>What it holds</th></tr></thead>

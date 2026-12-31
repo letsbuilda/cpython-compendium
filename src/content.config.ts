@@ -1,5 +1,5 @@
 import { defineCollection } from "astro:content";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { glob } from "astro/loaders";
 import { z } from "astro/zod";
 
@@ -33,19 +33,37 @@ const tasks = defineCollection({
   }),
 });
 
+const lines = (file: string) =>
+  readFileSync(file, "utf8")
+    .split("\n")
+    .filter(Boolean)
+    .map((line) => JSON.parse(line));
+
 // Every name of the standard library, from the nightly run's symbols.jsonl.
 const symbols = defineCollection({
   loader: {
     name: "symbols",
     load: async ({ store }) => {
       store.clear();
-      const lines = readFileSync("data/symbols.jsonl", "utf8").split("\n");
-      lines.filter(Boolean).forEach((line, order) => {
-        const data = JSON.parse(line);
+      lines("data/symbols.jsonl").forEach((data, order) => {
         store.set({ id: data.name, data: { ...data, order } });
       });
     },
   },
 });
 
-export const collections = { notes, guides, tasks, symbols };
+// The typed signatures typeshed has for those names, from signatures.jsonl.
+const signatures = defineCollection({
+  loader: {
+    name: "signatures",
+    load: async ({ store }) => {
+      store.clear();
+      const file = "data/signatures.jsonl";
+      for (const data of existsSync(file) ? lines(file) : []) {
+        store.set({ id: data.name, data });
+      }
+    },
+  },
+});
+
+export const collections = { notes, guides, tasks, symbols, signatures };

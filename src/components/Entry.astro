@@ -1,7 +1,7 @@
 ---
 import type { CollectionEntry } from "astro:content";
 import { render } from "astro:content";
-import { type Entity, shortName } from "../lib/data";
+import { type Entity, shortName, typed } from "../lib/data";
 import Docstring from "./Docstring.astro";
 import Tags from "./Tags.astro";
 
@@ -14,6 +14,10 @@ const { symbol, note } = Astro.props;
 const short = shortName(symbol);
 const depth = Math.min(short.split(".").length - 1, 2);
 const KEYWORDS = ["class", "exception", "module", "property"];
+// Typeshed's signatures replace the introspected one. More than one is a set of overloads.
+const signatures = typed.get(symbol.name)?.signatures ?? [];
+const [only] = signatures.length === 1 ? signatures : [symbol.signature];
+const overloads = signatures.length > 1 ? signatures : [];
 const Note = note ? (await render(note)).Content : undefined;
 ---
 
@@ -28,9 +32,26 @@ const Note = note ? (await render(note)).Content : undefined;
     <h3>
       <span class="keyword">{KEYWORDS.includes(symbol.kind) && symbol.kind}</span>
       <a href={`#${symbol.name}`}><code>{short}</code></a><span class="signature"
-        >{symbol.signature}</span
+        >{overloads.length === 0 && only}</span
       >
     </h3>
+    {
+      overloads.length > 0 && (
+        <details class="overloads" open={overloads.length <= 4}>
+          <summary>{overloads.length} overloads</summary>
+          <ol>
+            {overloads.map((signature) => (
+              <li>
+                <code>
+                  {short}
+                  {signature}
+                </code>
+              </li>
+            ))}
+          </ol>
+        </details>
+      )
+    }
     <p class="tags"><Tags symbol={symbol} kind docs /></p>
   </header>
   <Docstring text={symbol.doc} />
